@@ -21,3 +21,6 @@ xcuserdata/
 *.cer
 *.mobileprovision
 .netrc
+
+# Swift packages (resolved by build.sh)
+/.spm/

@@ -11,6 +11,7 @@ private struct RemovalAlert: Identifiable {
 struct MenuView: View {
     // Receive the shared viewModel from the parent.
     @ObservedObject var viewModel: MenuViewModel
+    @ObservedObject private var updater = AppUpdater.shared
 
     @State private var showInstallHelperConfirm = false
     @State private var installAlert: RemovalAlert?
@@ -63,6 +64,15 @@ struct MenuView: View {
 
             Menu("About ChargeLimiter") {
                 Button("About") { NSApp.orderFrontStandardAboutPanel(nil) }
+
+                Divider()
+
+                Button("Check for Updates…") { updater.checkForUpdates() }
+                    .disabled(!updater.canCheckForUpdates)
+                Toggle("Check for Updates Automatically", isOn: Binding(
+                    get: { updater.automaticallyChecksForUpdates },
+                    set: { updater.automaticallyChecksForUpdates = $0 }
+                ))
 
                 Divider()
 

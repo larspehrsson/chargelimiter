@@ -11,8 +11,9 @@ APP_TARGET="ChargeLimiter"
 HELPER_TARGET="PrivilegedHelper"
 
 BUILD_DIR="$ROOT_DIR/build"
+PACKAGES_DIR="$ROOT_DIR/.spm" # Swift packages (Sparkle); kept outside build/ so clean builds reuse them
 OUT_DIR="$ROOT_DIR/dist"
-PRODUCTS_DIR="$BUILD_DIR/Products/Release"
+PRODUCTS_DIR="$BUILD_DIR/Build/Products/Release"
 APP_PATH="$PRODUCTS_DIR/ChargeLimiter.app"
 APP_EXECUTABLE="$APP_PATH/Contents/MacOS/ChargeLimiter"
 
@@ -124,8 +125,8 @@ do_build() {
 		-project "$PROJECT_PATH"
 		-configuration Release
 		-sdk macosx
-		SYMROOT="$BUILD_DIR/Products"
-		OBJROOT="$BUILD_DIR/Intermediates"
+		-clonedSourcePackagesDirPath "$PACKAGES_DIR"
+		-derivedDataPath "$BUILD_DIR"
 		ARCHS="$ARCHS"
 		ONLY_ACTIVE_ARCH=NO
 		CODE_SIGN_IDENTITY=""
@@ -136,13 +137,17 @@ do_build() {
 
 	# The helper first: the app's "Embed Helper" phase copies it into the bundle.
 	info "Building the privileged helper"
-	xcodebuild build -target "$HELPER_TARGET" "${args[@]}"
+	xcodebuild build -scheme "$HELPER_TARGET" "${args[@]}"
 	info "Building the app"
-	xcodebuild build -target "$APP_TARGET" "${args[@]}"
+	xcodebuild build -scheme "$APP_TARGET" "${args[@]}"
 
 	mkdir -p "$APP_BUNDLE_HELPER_DIR"
 	cp "$HELPER_BUILT_PATH" "$APP_BUNDLE_HELPER"
 
+	[[ -d "$APP_PATH/Contents/Frameworks/Sparkle.framework" ]] || {
+		error "Sparkle.framework is missing from the app bundle"
+		exit 1
+	}
 	ensure_arch_slices "$APP_EXECUTABLE"
 	ensure_arch_slices "$APP_BUNDLE_HELPER"
 
@@ -150,8 +155,17 @@ do_build() {
 		warn "SKIP_CODESIGN set; the app is not signed"
 	else
 		info "Signing with: $CODESIGN_IDENTITY"
-		# Inside-out: the helper first, then the app around it.
+		# Inside-out: the helper and Sparkle first, then the app around them.
 		sign_code --identifier "$SERVICE_LABEL" "$APP_BUNDLE_HELPER"
+		local sparkle="$APP_PATH/Contents/Frameworks/Sparkle.framework"
+		if [[ -d "$sparkle" ]]; then
+			# The order Sparkle's docs prescribe (--deep would drop the Downloader's entitlements).
+			sign_code "$sparkle/Versions/B/XPCServices/Installer.xpc"
+			sign_code --preserve-metadata=entitlements "$sparkle/Versions/B/XPCServices/Downloader.xpc"
+			sign_code "$sparkle/Versions/B/Autoupdate"
+			sign_code "$sparkle/Versions/B/Updater.app"
+			sign_code "$sparkle"
+		fi
 		sign_code "$APP_PATH"
 
 		info "Verifying signatures"

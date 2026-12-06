@@ -22,6 +22,11 @@ struct ChargeLimiterApp: App {
 }
 
 class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // Start Sparkle now, so scheduled update checks run without the menu being opened.
+        _ = AppUpdater.shared
+    }
+
     func applicationWillTerminate(_ aNotification: Notification) {
         // This is a crucial step.
         // Always re-enable charging when the app quits.

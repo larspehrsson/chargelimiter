@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		46FEED042E8A000400000004 /* com.lars.ChargeLimiter.PrivilegedHelper.plist in Resources */ = {isa = PBXBuildFile; fileRef = 46FEED032E8A000300000003 /* com.lars.ChargeLimiter.PrivilegedHelper.plist */; };
 		46FEED022E8A000200000002 /* com.lars.ChargeLimiter.PrivilegedHelper in Embed Helper */ = {isa = PBXBuildFile; fileRef = 46BCBDA12E8907FC005E2EAB /* com.lars.ChargeLimiter.PrivilegedHelper */; };
+		46FEED0C2E8A000C0000000C /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 46FEED0B2E8A000B0000000B /* Sparkle */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -25,7 +26,7 @@
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
 			dstPath = Contents/Library/LaunchServices;
-			dstSubfolderSpec = 16;
+			dstSubfolderSpec = 1;
 			files = (
 				46FEED022E8A000200000002 /* com.lars.ChargeLimiter.PrivilegedHelper in Embed Helper */,
 			);
@@ -57,6 +58,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				46FEED0C2E8A000C0000000C /* Sparkle in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -109,6 +111,7 @@
 			);
 			name = ChargeLimiter;
 			packageProductDependencies = (
+				46FEED0B2E8A000B0000000B /* Sparkle */,
 			);
 			productName = ChargeLimiter;
 			productReference = 46BCBD852E89077A005E2EAB /* ChargeLimiter.app */;
@@ -162,6 +165,9 @@
 				Base,
 			);
 			mainGroup = 46BCBD7C2E89077A005E2EAB;
+			packageReferences = (
+				46FEED0A2E8A000A0000000A /* XCRemoteSwiftPackageReference "Sparkle" */,
+			);
 			minimizedProjectReferenceProxies = 1;
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 46BCBD862E89077A005E2EAB /* Products */;
@@ -333,6 +339,7 @@
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Support/ChargeLimiter-Info.plist;
 				INFOPLIST_KEY_LSUIElement = YES;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -364,6 +371,7 @@
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Support/ChargeLimiter-Info.plist;
 				INFOPLIST_KEY_LSUIElement = YES;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -438,6 +446,25 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		46FEED0A2E8A000A0000000A /* XCRemoteSwiftPackageReference "Sparkle" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/sparkle-project/Sparkle";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 2.6.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		46FEED0B2E8A000B0000000B /* Sparkle */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 46FEED0A2E8A000A0000000A /* XCRemoteSwiftPackageReference "Sparkle" */;
+			productName = Sparkle;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 46BCBD7D2E89077A005E2EAB /* Project object */;
 }

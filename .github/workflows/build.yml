@@ -113,6 +113,12 @@ jobs:
             echo "NOTARY_ISSUER=$API_ISSUER"
           } >> "$GITHUB_ENV"
 
+      # Swift packages (Sparkle) are resolved into .spm by build.sh; cache them between runs.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .spm
+          key: spm-${{ hashFiles('ChargeLimiter.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+
       - name: Build, sign and package
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -121,6 +127,46 @@ jobs:
           xcodebuild -version
           ./build.sh package
           ls -la dist
+
+      # Sparkle update feed: sign the installer pkg with the update key (its public half is
+      # SUPublicEDKey in Support/ChargeLimiter-Info.plist) and describe it in appcast.xml, published
+      # beside it on the latest release. The pkg updates the app and the helper together.
+      - name: Sparkle appcast
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          VERSION: ${{ steps.version.outputs.version }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          if [ -z "$SPARKLE_PRIVATE_KEY" ]; then
+            echo "::warning::No SPARKLE_PRIVATE_KEY secret: no appcast, installed copies won't see this update"
+            exit 0
+          fi
+          pkg="ChargeLimiter-$VERSION.pkg"
+          key="$RUNNER_TEMP/sparkle.key"
+          printf '%s' "$SPARKLE_PRIVATE_KEY" > "$key"
+          sig=$(.spm/artifacts/sparkle/Sparkle/bin/sign_update --ed-key-file "$key" "dist/$pkg")
+          rm -f "$key"
+          notes=$(git log -1 --format=%B "$GITHUB_SHA" | grep -vi '^co-authored-by:' | sed 's/]]>/]]]]><![CDATA[>/g')
+          cat > dist/appcast.xml <<XML
+          <?xml version="1.0" encoding="utf-8"?>
+          <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+            <channel>
+              <title>ChargeLimiter</title>
+              <item>
+                <title>Version $VERSION</title>
+                <pubDate>$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S +0000')</pubDate>
+                <sparkle:version>$BUILD_NUMBER</sparkle:version>
+                <sparkle:shortVersionString>$VERSION</sparkle:shortVersionString>
+                <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+                <description><![CDATA[<pre>$notes</pre>]]></description>
+                <enclosure url="https://github.com/$GITHUB_REPOSITORY/releases/download/latest/$pkg" sparkle:installationType="package" type="application/octet-stream" $sig/>
+              </item>
+            </channel>
+          </rss>
+          XML
+          cat dist/appcast.xml
+          xmllint --noout dist/appcast.xml
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -140,6 +186,8 @@ jobs:
             gh release delete-asset latest "$a" --yes
           done
           gh release upload latest dist/*.pkg --clobber
+          # The feed last, once the pkg it points to is there.
+          [ -f dist/appcast.xml ] && gh release upload latest dist/appcast.xml --clobber
           gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/latest" -f sha="$GITHUB_SHA" -F force=true >/dev/null
           gh release edit latest --prerelease=false --latest \
             --title "Latest build ($VERSION, $(LC_ALL=C date -u '+%b %-d, %Y'))" --notes "$notes"

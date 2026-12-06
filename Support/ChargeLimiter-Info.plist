@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Merged into the Info.plist Xcode generates (GENERATE_INFOPLIST_FILE). -->
+	<!-- Sparkle: the feed CI publishes on the GitHub "latest" release, and the public half of the
+	     EdDSA key the update pkgs are signed with (private half: SPARKLE_PRIVATE_KEY secret and the
+	     login keychain, account "chargelimiter"). -->
+	<key>SUFeedURL</key>
+	<string>https://github.com/larspehrsson/chargelimiter/releases/download/latest/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>XEYKqPX6ZTWF4LKVPYprhs6/facu96TGKuvYwpMmTdA=</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+</dict>
+</plist>
