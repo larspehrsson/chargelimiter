@@ -2,21 +2,12 @@ import AppKit
 import Combine
 import SwiftUI
 
-private struct RemovalAlert: Identifiable {
-    let id = UUID()
-    let title: String
-    let message: String
-}
-
 struct MenuView: View {
     // Receive the shared viewModel from the parent.
     @ObservedObject var viewModel: MenuViewModel
     @ObservedObject private var updater = AppUpdater.shared
 
-    @State private var showInstallHelperConfirm = false
-    @State private var installAlert: RemovalAlert?
     @State private var installInProgress = false
-    @State private var showUninstallConfirm = false
     @State private var uninstallInProgress = false
 
     var body: some View {
@@ -65,7 +56,7 @@ struct MenuView: View {
             Divider()
 
             Menu("About ChargeLimiter") {
-                Button("About") { NSApp.orderFrontStandardAboutPanel(nil) }
+                Button("About ChargeLimiter") { AboutPanel.show() }
 
                 Divider()
 
@@ -82,15 +73,13 @@ struct MenuView: View {
                     Text("Helper: Installed")
                         .foregroundStyle(.secondary)
                 } else {
-                    Button("Install Helper…") {
-                        showInstallHelperConfirm = true
-                    }
+                    Button("Install Helper…") { confirmInstallHelper() }
                     .disabled(installInProgress)
                 }
 
                 Divider()
 
-                Button("Uninstall ChargeLimiter…") { showUninstallConfirm = true }
+                Button("Uninstall ChargeLimiter…") { confirmUninstall() }
                     .disabled(uninstallInProgress)
             }
             .padding(.horizontal)
@@ -103,56 +92,44 @@ struct MenuView: View {
             }
             .padding([.horizontal, .bottom])
         }
-        .confirmationDialog(
-            "Install the privileged helper?",
-            isPresented: $showInstallHelperConfirm,
-            titleVisibility: .visible
-        ) {
-            Button("Install Helper") {
-                installInProgress = true
-                viewModel.installHelper { result in
-                    installInProgress = false
-                    switch result {
-                    case .success:
-                        installAlert = RemovalAlert(
-                            title: "Helper Installed",
-                            message: "The privileged helper was installed successfully."
-                        )
-                    case let .failure(error):
-                        installAlert = RemovalAlert(
-                            title: "Installation Failed",
-                            message: error.localizedDescription
-                        )
-                    }
-                }
-            }
-            .disabled(installInProgress)
-            Button("Cancel", role: .cancel) { }
-        }
-        .confirmationDialog(
-            "Uninstall ChargeLimiter?",
-            isPresented: $showUninstallConfirm,
-            titleVisibility: .visible
-        ) {
-            Button("Uninstall", role: .destructive) {
-                uninstallInProgress = true
-                viewModel.uninstall { error in
-                    uninstallInProgress = false
-                    if let error {
-                        installAlert = RemovalAlert(
-                            title: "Uninstall Failed", message: error.localizedDescription)
-                    }
-                }
-            }
-            Button("Cancel", role: .cancel) { }
-        } message: {
-            Text("Charging is switched back on, then the helper, its launch daemon and the app are removed. macOS asks for an administrator password.")
-        }
-        .alert(item: $installAlert) { alert in
-            Alert(title: Text(alert.title), message: Text(alert.message))
-        }
         // The user can also change it in System Settings › Login Items: re-read it on each open.
         .onAppear { viewModel.launchAtLoginEnabled = LaunchAtLoginManager.isEnabled() }
+    }
+
+    private func confirmInstallHelper() {
+        Alerts.confirm(
+            "Install the privileged helper?",
+            "ChargeLimiter needs it to switch charging on and off.",
+            button: "Install Helper"
+        ) {
+            installInProgress = true
+            viewModel.installHelper { result in
+                installInProgress = false
+                switch result {
+                case .success:
+                    Alerts.inform("Helper Installed", "The privileged helper was installed successfully.")
+                case let .failure(error):
+                    Alerts.inform("Installation Failed", error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    private func confirmUninstall() {
+        Alerts.confirm(
+            "Uninstall ChargeLimiter?",
+            "Charging is switched back on, then the helper, its launch daemon and the app are removed. macOS asks for an administrator password.",
+            button: "Uninstall",
+            destructive: true
+        ) {
+            uninstallInProgress = true
+            viewModel.uninstall { error in
+                uninstallInProgress = false
+                if let error {
+                    Alerts.inform("Uninstall Failed", error.localizedDescription)
+                }
+            }
+        }
     }
 
     private var launchAtLoginBinding: Binding<Bool> {
@@ -162,10 +139,7 @@ struct MenuView: View {
                 do {
                     try LaunchAtLoginManager.setEnabled(newValue)
                 } catch {
-                    installAlert = RemovalAlert(
-                        title: "Unable to Update Launch at Login",
-                        message: error.localizedDescription
-                    )
+                    Alerts.inform("Unable to Update Launch at Login", error.localizedDescription)
                 }
                 viewModel.launchAtLoginEnabled = LaunchAtLoginManager.isEnabled()
             }
@@ -329,4 +303,61 @@ class MenuViewModel: ObservableObject {
         }
     }
 
+}
+
+/// The standard About panel, filled in. A menu bar app is never the active app, so it's
+/// activated first: otherwise the panel opens behind the other apps' windows.
+enum AboutPanel {
+    static let repositoryURL = URL(string: "https://github.com/larspehrsson/chargelimiter")!
+
+    static func show() {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        let small = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+
+        let credits = NSMutableAttributedString(
+            string: "Stops your Mac's battery charging at the level you choose, to reduce battery wear.\n\n",
+            attributes: [.font: small, .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: paragraph])
+        credits.append(NSAttributedString(
+            string: "github.com/larspehrsson/chargelimiter",
+            attributes: [.font: small, .link: repositoryURL, .paragraphStyle: paragraph]))
+
+        NSApp.activate()
+        NSApp.orderFrontStandardAboutPanel(options: [
+            .credits: credits,
+            .init(rawValue: "Copyright"): "© 2025–2026 Lars Pehrsson",
+        ])
+    }
+}
+
+/// Alerts shown with AppKit. The menu is a native menu (MenuBarExtra's default style), where
+/// SwiftUI's .alert and .confirmationDialog never appear. Shown once the menu has closed,
+/// with the app activated, since a menu bar app is never frontmost by itself.
+enum Alerts {
+    static func inform(_ title: String, _ message: String) {
+        DispatchQueue.main.async {
+            let alert = NSAlert()
+            alert.messageText = title
+            alert.informativeText = message
+            NSApp.activate()
+            alert.runModal()
+        }
+    }
+
+    static func confirm(
+        _ title: String, _ message: String, button: String, destructive: Bool = false,
+        onConfirm: @escaping () -> Void
+    ) {
+        DispatchQueue.main.async {
+            let alert = NSAlert()
+            alert.messageText = title
+            alert.informativeText = message
+            alert.alertStyle = destructive ? .critical : .informational
+            let confirm = alert.addButton(withTitle: button)
+            confirm.hasDestructiveAction = destructive
+            alert.addButton(withTitle: "Cancel")
+            NSApp.activate()
+            if alert.runModal() == .alertFirstButtonReturn { onConfirm() }
+        }
+    }
 }

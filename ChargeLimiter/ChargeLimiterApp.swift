@@ -1,5 +1,8 @@
 
+import OSLog
 import SwiftUI
+
+let lifecycleLog = Logger(subsystem: "au.pehrsson.ChargeLimiter", category: "lifecycle")
 
 @main
 struct ChargeLimiterApp: App {
@@ -23,11 +26,21 @@ struct ChargeLimiterApp: App {
 
 class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+        lifecycleLog.info("Launched, version \(version, privacy: .public), pid \(ProcessInfo.processInfo.processIdentifier)")
         // Start Sparkle now, so scheduled update checks run without the menu being opened.
         _ = AppUpdater.shared
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // Also reached by the quit Apple event Sparkle sends after installing an update.
+        let event = NSAppleEventManager.shared().currentAppleEvent
+        lifecycleLog.info("Quit requested (Apple event: \(event != nil, privacy: .public))")
+        return .terminateNow
+    }
+
     func applicationWillTerminate(_ aNotification: Notification) {
+        lifecycleLog.info("Terminating")
         // This is a crucial step.
         // Always re-enable charging when the app quits.
         print("Application is quitting. Re-enabling charging.")
