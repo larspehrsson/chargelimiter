@@ -24,9 +24,7 @@ macOS lets only root write to the System Management Controller (SMC), which cont
 
 ## Install
 
-Download `ChargeLimiter-<version>.pkg` from [Releases](../../releases) and open it. It installs the app into `/Applications` and the helper into `/Library/PrivilegedHelperTools`, then starts the helper.
-
-If macOS says the installer can't be opened because it isn't signed, go to **System Settings → Privacy & Security** and click **Open Anyway**. (Builds made without a Developer ID Installer certificate have an unsigned pkg. The app inside is still notarized.)
+Download `ChargeLimiter-<version>.pkg` from [Releases](../../releases) and open it. It installs the app into `/Applications` and the helper into `/Library/PrivilegedHelperTools`, then starts the helper. The installer is signed and notarized.
 
 ### Uninstall
 
