@@ -87,3 +87,13 @@ sudo launchctl print system/com.lars.ChargeLimiter.PrivilegedHelper
 ```
 
 To reset the app's settings, quit it and run `defaults delete au.pehrsson.ChargeLimiter`.
+
+### macOS 27 native limit
+
+On macOS 27 the SMC charge keys are gone, and the app uses macOS's own Charge Limit (`NativeChargeLimit.swift`), following the open-source [chargelimit](https://github.com/chargelimit/chargelimit) app:
+
+- **Setting it** (the helper, as root): writes `MCLFeatureState = 1` and `mclLimitValue = N` to `/var/root/Library/Preferences/com.apple.smartcharging.topoffprotection`, then posts `com.apple.smartcharging.defaultschanged` with `notifyutil`. Tested on macOS 27.2 with 70%, which is outside the 30–65% and 80–95% values System Settings offers.
+- **Removing it** (the app, in the user's session): the private PowerUI framework's `PowerUISmartChargeClient` `disableMCL:`.
+- **Reading it back:** `pmset -g battlimit`, on adapter power only (on battery macOS reports no limit, even though it keeps one). Entries with `chargeSocLimitReason = manualChargeLimit` are the limit; `optimizedBatteryCharging` entries are ignored.
+
+Both mechanisms are undocumented and may change in a later macOS release.

@@ -37,6 +37,12 @@ struct MenuView: View {
             }
             .padding(.horizontal)
 
+            if NativeChargeLimit.isActive {
+                Text(macOSLimitLabel)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal)
+            }
+
             // A button to allow the battery to charge fully to 100% one time.
             Button(viewModel.isToppingUp ? "Cancel Top Up" : "Top Up to 100%") {
                 if viewModel.isToppingUp {
@@ -93,7 +99,18 @@ struct MenuView: View {
             .padding([.horizontal, .bottom])
         }
         // The user can also change it in System Settings › Login Items: re-read it on each open.
-        .onAppear { viewModel.launchAtLoginEnabled = LaunchAtLoginManager.isEnabled() }
+        .onAppear {
+            viewModel.launchAtLoginEnabled = LaunchAtLoginManager.isEnabled()
+            viewModel.refreshMacOSLimit()
+        }
+    }
+
+    private var macOSLimitLabel: String {
+        switch viewModel.macOSLimit {
+        case nil: return "macOS charge limit: unknown (on battery)"
+        case 100?: return "macOS charge limit: none"
+        case let limit?: return "macOS charge limit: \(limit)%"
+        }
     }
 
     private func confirmInstallHelper() {
@@ -153,6 +170,8 @@ class MenuViewModel: ObservableObject {
     @Published var isCharging: Bool = false
     @Published var helperInstalled: Bool = PrivilegedHelperManager.shared.isHelperInstalled
     @Published var launchAtLoginEnabled: Bool = LaunchAtLoginManager.isEnabled()
+    /// macOS 27+: the limit macOS reports (100 = none), nil while unknown or on battery power.
+    @Published var macOSLimit: Int?
     @Published var isChargeLimitEnabled: Bool = false {
         didSet {
             // When the user flips the toggle, apply the new setting.
@@ -163,6 +182,8 @@ class MenuViewModel: ObservableObject {
 
     private var batteryManager = BatteryManager()
     @Published var isToppingUp = false
+    /// macOS 27+: whether the adapter has been connected since Top Up started.
+    private var topUpSawAdapter = false
     @Published var limitTarget: Double = {
         let stored = UserDefaults.standard.double(forKey: "ChargeLimiter.limitTarget")
         return stored == 0 ? 75 : stored
@@ -172,7 +193,9 @@ class MenuViewModel: ObservableObject {
             let snapped = Double(Int(limitTarget / 5.0) * 5)
             if snapped != limitTarget { limitTarget = snapped; return }
             UserDefaults.standard.set(limitTarget, forKey: "ChargeLimiter.limitTarget")
-            if isChargeLimitEnabled { updateChargingLogic() }
+            if isChargeLimitEnabled {
+                if NativeChargeLimit.isActive { applyNativeLimit() } else { updateChargingLogic() }
+            }
         }
     }
     private let resumeGap: Double = 2  // Resume charging once we drop this much below the limit
@@ -205,6 +228,19 @@ class MenuViewModel: ObservableObject {
         let wasLaunchingAtLogin = LaunchAtLoginManager.isEnabled()
         try? LaunchAtLoginManager.setEnabled(false)
 
+        // macOS 27+: the limit lives in macOS and would outlast the app, so remove it first.
+        if NativeChargeLimit.isActive && NativeChargeLimit.limitWasSetByApp {
+            NativeChargeLimit.disable { _ in
+                self.uninstallKeepingLoginItem(wasLaunchingAtLogin, completion: completion)
+            }
+        } else {
+            uninstallKeepingLoginItem(wasLaunchingAtLogin, completion: completion)
+        }
+    }
+
+    private func uninstallKeepingLoginItem(
+        _ wasLaunchingAtLogin: Bool, completion: @escaping (Error?) -> Void
+    ) {
         PrivilegedHelperManager.shared.uninstallEverything { result in
             switch result {
             case .success:
@@ -226,6 +262,7 @@ class MenuViewModel: ObservableObject {
 
     func topUp() {
         print("Top Up requested.")
+        topUpSawAdapter = false
         isToppingUp = true
         isChargeLimitEnabled = false  // Allow charging
     }
@@ -240,12 +277,26 @@ class MenuViewModel: ObservableObject {
         // This is the core logic of the app.
         guard isChargeLimitEnabled else {
             // If the limit is disabled, we don't need to do anything unless we just topped up.
-            if isToppingUp && batteryLevel >= 99 {
+            guard isToppingUp else { return }
+            if NativeChargeLimit.isActive {
+                // macOS drains the battery down to its limit while plugged in, so turning the
+                // limit back on at 100% would undo the top up. It comes back once the Mac has
+                // been unplugged instead (and is only enforced on adapter power anyway).
+                if NativeChargeLimit.isOnAdapterPower {
+                    topUpSawAdapter = true
+                } else if topUpSawAdapter {
+                    isToppingUp = false
+                    isChargeLimitEnabled = true
+                }
+            } else if batteryLevel >= 99 {
                 isToppingUp = false
                 isChargeLimitEnabled = true  // Re-enable the limit after topping up.
             }
             return
         }
+
+        // macOS 27+: the firmware enforces macOS's own limit; nothing to switch here.
+        if NativeChargeLimit.isActive { return }
 
         // If the limit is enabled, check the battery level using our hysteresis window.
         let resumeThreshold = max(0, limitTarget - resumeGap)
@@ -267,6 +318,10 @@ class MenuViewModel: ObservableObject {
     }
 
     private func applyChargeLimitState() {
+        if NativeChargeLimit.isActive {
+            applyNativeLimit()
+            return
+        }
         if isChargeLimitEnabled {
             // If the user enables the limit manually, cancel any ongoing top up.
             if isToppingUp { isToppingUp = false }
@@ -284,6 +339,34 @@ class MenuViewModel: ObservableObject {
             PrivilegedHelperManager.shared.setChargeLimit(enabled: false) { success in
                 if !success { print("Failed to enable charging.") }
             }
+        }
+    }
+
+    /// macOS 27+: sets macOS's own limit to the target, or removes the limit ChargeLimiter set
+    /// (never one the user chose in System Settings).
+    private func applyNativeLimit() {
+        if isChargeLimitEnabled {
+            if isToppingUp { isToppingUp = false }
+            let percent = Int(limitTarget)
+            PrivilegedHelperManager.shared.setNativeChargeLimit(percent) { [weak self] ok, error in
+                if ok {
+                    NativeChargeLimit.limitWasSetByApp = true
+                } else {
+                    print("Setting the macOS charge limit failed: \(error ?? "unknown error")")
+                }
+                self?.refreshMacOSLimit()
+            }
+        } else if NativeChargeLimit.limitWasSetByApp {
+            NativeChargeLimit.disable { [weak self] _ in self?.refreshMacOSLimit() }
+        }
+    }
+
+    /// Reads the limit macOS reports (it can take a little while to show a new one).
+    func refreshMacOSLimit() {
+        guard NativeChargeLimit.isActive else { return }
+        DispatchQueue.global(qos: .utility).async {
+            let limit = NativeChargeLimit.currentLimit()
+            DispatchQueue.main.async { self.macOSLimit = limit }
         }
     }
 

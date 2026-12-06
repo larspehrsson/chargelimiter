@@ -5,7 +5,7 @@ A macOS menu bar app that stops your MacBook's battery charging at a level you c
 ## Features
 
 - **Charge limit:** pick a target from 50% to 95%. Charging stops when the battery reaches it, and resumes when it drops 2% below.
-- **Top Up to 100%:** charge fully once, for example before a trip. The limit comes back on by itself afterwards.
+- **Top Up to 100%:** charge fully once, for example before a trip. The limit comes back on by itself afterwards (on macOS 27, once you unplug the Mac).
 - **Menu bar status:** the icon shows whether the limit is on.
 - **Launch at Login:** start ChargeLimiter when you log in, so the limit is always applied. It's a login item, listed under System Settings › General › Login Items.
 - **Automatic updates:** checks daily for a new version and offers to install it, or check now with **About ChargeLimiter › Check for Updates…**. Installing an update asks for an administrator password, because it also updates the helper.
@@ -23,6 +23,14 @@ macOS lets only root write to the System Management Controller (SMC), which cont
 | --- | --- |
 | `ChargeLimiter.app` (`ChargeLimiter/`) | Menu bar UI. Watches the battery level and decides when charging should be on or off. |
 | Privileged helper (`PrivilegedHelper/`) | A small LaunchDaemon (`com.lars.ChargeLimiter.PrivilegedHelper`) running as root. The app asks it over XPC to enable or disable charging, and it writes the SMC key (`CHTE`, or `BCLM`/`BCDS` on older firmware). |
+
+### macOS 27 and later
+
+The macOS 27 firmware no longer has those SMC keys. Instead, ChargeLimiter sets macOS's own charge limit (the one in **System Settings › Battery › Charging**) to your target, through the helper. As a result, on macOS 27:
+
+- macOS enforces the limit, so it stays in place after you quit ChargeLimiter and across restarts. Turning the limit off in ChargeLimiter removes it.
+- While plugged in above the limit, the Mac runs on its battery until it's down to the limit, instead of just holding the level. The menu shows the limit macOS reports.
+- Uninstalling from the menu removes the limit. The uninstall pkg doesn't; set **System Settings › Battery › Charging** back to 100% yourself if you use it.
 
 ## Install
 

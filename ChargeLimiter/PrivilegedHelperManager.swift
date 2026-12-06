@@ -37,6 +37,30 @@ class PrivilegedHelperManager {
         }
     }
 
+    /// macOS 27+: asks the helper to set macOS's own charge limit (30...95%).
+    func setNativeChargeLimit(_ percent: Int, completion: @escaping (Bool, String?) -> Void) {
+        guard let proxy = helperProxy(onError: { completion(false, $0) }) else {
+            completion(false, "No connection to the helper")
+            return
+        }
+        proxy.setNativeChargeLimit(NSNumber(value: percent)) { success, error in
+            DispatchQueue.main.async { completion(success.boolValue, error as String?) }
+        }
+    }
+
+    private func helperProxy(onError: @escaping (String) -> Void) -> HelperProtocol? {
+        if connection == nil {
+            let conn = NSXPCConnection(machServiceName: helperLabel, options: .privileged)
+            conn.remoteObjectInterface = NSXPCInterface(with: HelperProtocol.self)
+            conn.invalidationHandler = { [weak self] in self?.connection = nil }
+            conn.resume()
+            connection = conn
+        }
+        return connection?.remoteObjectProxyWithErrorHandler { error in
+            DispatchQueue.main.async { onError(error.localizedDescription) }
+        } as? HelperProtocol
+    }
+
     // Returns whether charging was previously disabled by this app.
     var chargingWasLimited: Bool {
         UserDefaults.standard.bool(forKey: stateKey)

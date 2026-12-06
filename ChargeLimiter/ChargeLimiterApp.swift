@@ -44,6 +44,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // This is a crucial step.
         // Always re-enable charging when the app quits.
         print("Application is quitting. Re-enabling charging.")
+        // macOS 27+: macOS's own limit stays in force after quitting (that's the point of it);
+        // there are no SMC keys to reset.
+        if NativeChargeLimit.isActive { return }
         PrivilegedHelperManager.shared.ensureChargingEnabled { success in
             if !success {
                 print("Error: Failed to re-enable charging on quit.")

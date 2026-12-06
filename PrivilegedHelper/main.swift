@@ -40,9 +40,59 @@ private func readSMCKeyInfoViaShim(_ key: String) -> (kr: kern_return_t, dataSiz
 protocol HelperProtocol {
     func setChargingDisabled(
         _ disabled: NSNumber, withReply reply: @escaping (NSNumber, NSString?) -> Void)
+    func setNativeChargeLimit(
+        _ percent: NSNumber, withReply reply: @escaping (NSNumber, NSString?) -> Void)
+}
+
+// --- macOS 27+: macOS's own charge limit ---
+// macOS 27 firmware no longer has the SMC charge keys (CHTE, CH0B/CH0C, BCLM). macOS's built-in
+// Charge Limit is kept in root's com.apple.smartcharging.topoffprotection preferences; as root we
+// write it the way the open-source "chargelimit" app does, then tell macOS to re-read it.
+// MCLFeatureState is only ever set to 1 (that project measured problems with 0).
+private let topOffProtectionDomain = "/var/root/Library/Preferences/com.apple.smartcharging.topoffprotection"
+
+private func run(_ path: String, _ arguments: [String]) -> (status: Int32, output: String) {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: path)
+    process.arguments = arguments
+    let pipe = Pipe()
+    process.standardOutput = pipe
+    process.standardError = pipe
+    do { try process.run() } catch { return (-1, error.localizedDescription) }
+    process.waitUntilExit()
+    let output = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+    return (process.terminationStatus, output.trimmingCharacters(in: .whitespacesAndNewlines))
+}
+
+private func setNativeLimit(_ percent: Int) -> String? {
+    guard (30...95).contains(percent) else { return "Limit \(percent)% is outside 30...95%" }
+    let steps: [(String, [String])] = [
+        ("/usr/bin/defaults", ["write", topOffProtectionDomain, "MCLFeatureState", "-int", "1"]),
+        ("/usr/bin/defaults", ["write", topOffProtectionDomain, "mclLimitValue", "-int", String(percent)]),
+        ("/usr/bin/notifyutil", ["-p", "com.apple.smartcharging.defaultschanged"]),
+    ]
+    for (path, arguments) in steps {
+        let result = run(path, arguments)
+        if result.status != 0 {
+            return "\(path) \(arguments.joined(separator: " ")) failed (\(result.status)): \(result.output)"
+        }
+    }
+    return nil
 }
 
 final class Helper: NSObject, HelperProtocol {
+    func setNativeChargeLimit(
+        _ percent: NSNumber, withReply reply: @escaping (NSNumber, NSString?) -> Void
+    ) {
+        logger.info("Setting macOS charge limit to \(percent.intValue)%")
+        if let error = setNativeLimit(percent.intValue) {
+            logger.error("Setting macOS charge limit failed: \(error, privacy: .public)")
+            reply(0, error as NSString)
+        } else {
+            reply(1, nil)
+        }
+    }
+
     func setChargingDisabled(
         _ disabled: NSNumber, withReply reply: @escaping (NSNumber, NSString?) -> Void
     ) {
