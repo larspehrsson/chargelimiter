@@ -181,9 +181,15 @@ class MenuViewModel: ObservableObject {
     }
 
     private var batteryManager = BatteryManager()
-    @Published var isToppingUp = false
+    /// Saved, so a Top Up survives ChargeLimiter quitting or restarting (an update, a reboot);
+    /// otherwise it would come back with the limit off for good.
+    @Published var isToppingUp = UserDefaults.standard.bool(forKey: "ChargeLimiter.toppingUp") {
+        didSet { UserDefaults.standard.set(isToppingUp, forKey: "ChargeLimiter.toppingUp") }
+    }
     /// macOS 27+: whether the adapter has been connected since Top Up started.
-    private var topUpSawAdapter = false
+    private var topUpSawAdapter = UserDefaults.standard.bool(forKey: "ChargeLimiter.topUpSawAdapter") {
+        didSet { UserDefaults.standard.set(topUpSawAdapter, forKey: "ChargeLimiter.topUpSawAdapter") }
+    }
     @Published var limitTarget: Double = {
         let stored = UserDefaults.standard.double(forKey: "ChargeLimiter.limitTarget")
         return stored == 0 ? 75 : stored
@@ -209,6 +215,8 @@ class MenuViewModel: ObservableObject {
             self.isCharging = isCharging
             // Restore last enabled state after loading initial battery status
             let savedEnabled = UserDefaults.standard.object(forKey: "ChargeLimiter.enabled") as? Bool ?? false
+            // A Top Up only makes sense with the limit off; drop a stale one.
+            if savedEnabled { self.isToppingUp = false }
             self.isChargeLimitEnabled = savedEnabled
         }
 
