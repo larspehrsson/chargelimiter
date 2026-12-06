@@ -322,12 +322,25 @@ enum AboutPanel {
             string: "github.com/larspehrsson/chargelimiter",
             attributes: [.font: small, .link: repositoryURL, .paragraphStyle: paragraph]))
 
+        let windowsBefore = Set(NSApp.windows.map(ObjectIdentifier.init))
         NSApp.activate()
         NSApp.orderFrontStandardAboutPanel(options: [
             .credits: credits,
             .init(rawValue: "Copyright"): "© 2025–2026 Lars Pehrsson",
         ])
+        // activate() is only a request macOS may turn down while another app is in use: raise
+        // the panel itself (the window that just appeared, or the one already open).
+        let panel = NSApp.windows.first { !windowsBefore.contains(ObjectIdentifier($0)) }
+            ?? NSApp.windows.first { $0.isVisible && $0 is NSPanel }
+        bringToFront(panel)
     }
+}
+
+/// Puts a window in front of other apps' windows even when macOS declines to activate the app.
+func bringToFront(_ window: NSWindow?) {
+    guard let window else { return }
+    window.orderFrontRegardless()
+    window.makeKey()
 }
 
 /// Alerts shown with AppKit. The menu is a native menu (MenuBarExtra's default style), where
@@ -339,9 +352,17 @@ enum Alerts {
             let alert = NSAlert()
             alert.messageText = title
             alert.informativeText = message
-            NSApp.activate()
-            alert.runModal()
+            runInFront(alert)
         }
+    }
+
+    /// runModal() orders the alert in front of this app's windows only; once the modal session
+    /// has started, raise it above the other apps' windows too.
+    @discardableResult
+    private static func runInFront(_ alert: NSAlert) -> NSApplication.ModalResponse {
+        NSApp.activate()
+        RunLoop.main.perform(inModes: [.modalPanel]) { bringToFront(alert.window) }
+        return alert.runModal()
     }
 
     static func confirm(
@@ -356,8 +377,7 @@ enum Alerts {
             let confirm = alert.addButton(withTitle: button)
             confirm.hasDestructiveAction = destructive
             alert.addButton(withTitle: "Cancel")
-            NSApp.activate()
-            if alert.runModal() == .alertFirstButtonReturn { onConfirm() }
+            if runInFront(alert) == .alertFirstButtonReturn { onConfirm() }
         }
     }
 }
