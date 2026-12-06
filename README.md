@@ -37,3 +37,7 @@ If you've already deleted the app, the helper is still installed: open `ChargeLi
 ## Development
 
 Building, signing, releases, updates and debugging are described in [DEVELOPMENT.md](DEVELOPMENT.md).
+
+## License
+
+[MIT](LICENSE)
