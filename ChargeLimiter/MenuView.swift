@@ -16,6 +16,8 @@ struct MenuView: View {
     @State private var showInstallHelperConfirm = false
     @State private var installAlert: RemovalAlert?
     @State private var installInProgress = false
+    @State private var showUninstallConfirm = false
+    @State private var uninstallInProgress = false
 
     var body: some View {
         VStack(alignment: .leading) {
@@ -85,6 +87,11 @@ struct MenuView: View {
                     }
                     .disabled(installInProgress)
                 }
+
+                Divider()
+
+                Button("Uninstall ChargeLimiter…") { showUninstallConfirm = true }
+                    .disabled(uninstallInProgress)
             }
             .padding(.horizontal)
 
@@ -121,6 +128,25 @@ struct MenuView: View {
             }
             .disabled(installInProgress)
             Button("Cancel", role: .cancel) { }
+        }
+        .confirmationDialog(
+            "Uninstall ChargeLimiter?",
+            isPresented: $showUninstallConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("Uninstall", role: .destructive) {
+                uninstallInProgress = true
+                viewModel.uninstall { error in
+                    uninstallInProgress = false
+                    if let error {
+                        installAlert = RemovalAlert(
+                            title: "Uninstall Failed", message: error.localizedDescription)
+                    }
+                }
+            }
+            Button("Cancel", role: .cancel) { }
+        } message: {
+            Text("Charging is switched back on, then the helper, its launch daemon and the app are removed. macOS asks for an administrator password.")
         }
         .alert(item: $installAlert) { alert in
             Alert(title: Text(alert.title), message: Text(alert.message))
@@ -194,6 +220,33 @@ class MenuViewModel: ObservableObject {
             self.batteryLevel = level
             self.isCharging = isCharging
             self.updateChargingLogic()
+        }
+    }
+
+    /// Removes ChargeLimiter from this Mac and quits. Calls back only if it didn't happen:
+    /// with nil when the user cancelled the password prompt, otherwise with the error.
+    func uninstall(completion: @escaping (Error?) -> Void) {
+        // The login item belongs to this bundle, so it's removed while the bundle still exists,
+        // and restored if the uninstall doesn't go ahead.
+        let wasLaunchingAtLogin = LaunchAtLoginManager.isEnabled()
+        try? LaunchAtLoginManager.setEnabled(false)
+
+        PrivilegedHelperManager.shared.uninstallEverything { result in
+            switch result {
+            case .success:
+                if let domain = Bundle.main.bundleIdentifier {
+                    UserDefaults.standard.removePersistentDomain(forName: domain)
+                }
+                NSApplication.shared.terminate(nil)
+            case let .failure(error):
+                if wasLaunchingAtLogin { try? LaunchAtLoginManager.setEnabled(true) }
+                self.launchAtLoginEnabled = LaunchAtLoginManager.isEnabled()
+                if case PrivilegedHelperManager.UninstallError.cancelled = error {
+                    completion(nil)
+                } else {
+                    completion(error)
+                }
+            }
         }
     }
 

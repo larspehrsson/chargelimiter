@@ -30,7 +30,9 @@ Download `ChargeLimiter-<version>.pkg` from [Releases](../../releases) and open 
 
 ### Uninstall
 
-Open `ChargeLimiter-<version>-Uninstall.pkg` from the same release. It stops the helper and removes the helper, its LaunchDaemon and the app.
+Choose **About ChargeLimiter › Uninstall ChargeLimiter…** in the menu. It switches charging back on, then removes the helper, its LaunchDaemon and the app (macOS asks for an administrator password), along with the login item and the app's settings.
+
+If you've already deleted the app, the helper is still installed: open `ChargeLimiter-<version>-Uninstall.pkg` from the [latest release](https://github.com/larspehrsson/chargelimiter/releases/tag/latest) to remove it.
 
 ## Development
 

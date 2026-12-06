@@ -1,5 +1,4 @@
 import Foundation
-import Security
 import ServiceManagement
 
 class PrivilegedHelperManager {
@@ -9,26 +8,6 @@ class PrivilegedHelperManager {
     private let helperFileName = "com.lars.ChargeLimiter.PrivilegedHelper"
     private let stateKey = "ChargeLimiter.chargingDisabled"
     private var connection: NSXPCConnection?
-
-    enum HelperRemovalError: LocalizedError {
-        case notInstalled
-        case authorizationFailed
-        case smcResetFailed
-        case underlying(Error)
-
-        var errorDescription: String? {
-            switch self {
-            case .notInstalled:
-                return "The helper is not currently installed."
-            case .authorizationFailed:
-                return "Authorization was denied."
-            case .smcResetFailed:
-                return "Failed to re-enable charging before removal."
-            case let .underlying(error):
-                return error.localizedDescription
-            }
-        }
-    }
 
     // Sets the charge limit by invoking the helper with root privileges.
     // - enabled == true  -> disable charging (stop at threshold)
@@ -147,76 +126,74 @@ class PrivilegedHelperManager {
         }
     }
 
-    func uninstallHelper(completion: @escaping (Result<Void, Error>) -> Void) {
-        // Always try to re-enable charging before removing the helper.
+    /// Removes ChargeLimiter from this Mac: re-enables charging while the helper is still there,
+    /// then runs the bundled uninstall.sh as root (macOS asks for an administrator password).
+    /// It removes the helper, its LaunchDaemon, the app bundle and the installer receipts.
+    func uninstallEverything(completion: @escaping (Result<Void, Error>) -> Void) {
+        guard let script = Bundle.main.path(forResource: "uninstall", ofType: "sh") else {
+            completion(.failure(UninstallError.scriptMissing))
+            return
+        }
+        let appPath = Bundle.main.bundleURL.path
+
         ensureChargingEnabled { [weak self] didEnableCharging in
-            guard let self else { return }
-
+            if !didEnableCharging {
+                print("Warning: could not confirm charging was re-enabled before uninstalling.")
+            }
             DispatchQueue.global(qos: .userInitiated).async {
-                let result: Result<Void, Error>
-                if #available(macOS 13.0, *) {
-                    let service = SMAppService.daemon(plistName: "com.lars.ChargeLimiter.PrivilegedHelper.plist")
-                    switch service.status {
-                    case .notRegistered:
-                        result = .failure(HelperRemovalError.notInstalled)
-                    default:
-                        do {
-                            try service.unregister()
-                            result = .success(())
-                        } catch {
-                            result = .failure(HelperRemovalError.underlying(error))
-                        }
-                    }
-                } else {
-                    var authRef: AuthorizationRef?
-                    let flags: AuthorizationFlags = [.extendRights, .interactionAllowed, .preAuthorize]
-                    let authStatus = AuthorizationCreate(nil, nil, flags, &authRef)
-                    if authStatus != errAuthorizationSuccess {
-                        result = .failure(HelperRemovalError.authorizationFailed)
-                    } else if let authRef = authRef {
-                        var cfError: Unmanaged<CFError>?
-                        let ok = SMJobRemove(
-                            kSMDomainSystemLaunchd,
-                            self.helperLabel as CFString,
-                            authRef,
-                            true,
-                            &cfError
-                        )
-                        AuthorizationFree(authRef, [])
-                        if ok {
-                            result = .success(())
-                        } else if let cfError {
-                            result = .failure(cfError.takeRetainedValue() as Error)
-                        } else {
-                            result = .failure(HelperRemovalError.underlying(NSError(
-                                domain: NSOSStatusErrorDomain,
-                                code: Int(errAuthorizationInternal),
-                                userInfo: nil
-                            )))
-                        }
-                    } else {
-                        result = .failure(HelperRemovalError.authorizationFailed)
-                    }
-                }
-
+                let result = Self.runAsAdministrator(script: script, appPath: appPath)
                 DispatchQueue.main.async {
                     if case .success = result {
-                        if !didEnableCharging {
-                            print("Warning: Unable to confirm charging re-enabled before helper removal.")
-                        }
-                        self.connection?.invalidate()
-                        self.connection = nil
-                        UserDefaults.standard.set(false, forKey: self.stateKey)
+                        self?.connection?.invalidate()
+                        self?.connection = nil
                     }
-                    if didEnableCharging {
-                        completion(result)
-                    } else if case .success = result {
-                        completion(.failure(HelperRemovalError.smcResetFailed))
-                    } else {
-                        completion(result)
-                    }
+                    completion(result)
                 }
             }
         }
+    }
+
+    enum UninstallError: LocalizedError {
+        case scriptMissing
+        case cancelled
+        case failed(String)
+
+        var errorDescription: String? {
+            switch self {
+            case .scriptMissing: return "The uninstall script is missing from the app."
+            case .cancelled: return "Uninstall was cancelled."
+            case let .failed(message): return message
+            }
+        }
+    }
+
+    /// Runs the script with `do shell script … with administrator privileges`; the paths are
+    /// passed as arguments and quoted by AppleScript, never spliced into the source.
+    private static func runAsAdministrator(script: String, appPath: String) -> Result<Void, Error> {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        process.arguments = [
+            "-e", "on run argv",
+            "-e", "do shell script \"CHARGELIMITER_APP=\" & quoted form of item 2 of argv & \" /bin/bash \" & quoted form of item 1 of argv with administrator privileges",
+            "-e", "end run",
+            script, appPath,
+        ]
+        let errorPipe = Pipe()
+        process.standardError = errorPipe
+        process.standardOutput = Pipe()
+        do {
+            try process.run()
+        } catch {
+            return .failure(error)
+        }
+        process.waitUntilExit()
+        if process.terminationStatus == 0 { return .success(()) }
+
+        let message = String(
+            data: errorPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        // -128: the user cancelled the password prompt.
+        if message.contains("(-128)") { return .failure(UninstallError.cancelled) }
+        return .failure(UninstallError.failed(message.isEmpty ? "The uninstall script failed." : message))
     }
 }

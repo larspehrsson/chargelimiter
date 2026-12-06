@@ -415,18 +415,8 @@ EOF
 		${sign[@]+"${sign[@]}"} "$final_pkg"
 
 	info "Building uninstall package"
-	cat >"$uninstall_scripts/postinstall" <<EOF
-#!/bin/bash
-# Script-only package that removes the ChargeLimiter helper, LaunchDaemon and app.
-if launchctl print system/"$SERVICE_LABEL" >/dev/null 2>&1; then
-    launchctl bootout system/"$SERVICE_LABEL" || true
-fi
-rm -f "$PLIST_DST" "$HELPER_DST"
-rm -rf "/Applications/ChargeLimiter.app"
-pkgutil --forget "$PKG_ID_APP" >/dev/null 2>&1 || true
-pkgutil --forget "$PKG_ID_HELPER" >/dev/null 2>&1 || true
-exit 0
-EOF
+	# The same script as the app's "Uninstall ChargeLimiter…" menu item.
+	cp "$ROOT_DIR/ChargeLimiter/uninstall.sh" "$uninstall_scripts/postinstall"
 	chmod +x "$uninstall_scripts/postinstall"
 	pkgbuild --nopayload --identifier "$PKG_ID_UNINSTALL" --version "$build_version" \
 		--scripts "$uninstall_scripts" ${sign[@]+"${sign[@]}"} "$uninstall_pkg"
