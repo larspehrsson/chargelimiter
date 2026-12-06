@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import OSLog
 import Sparkle
@@ -51,6 +52,20 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStand
         updateLog.info("Found update \(item.displayVersionString, privacy: .public) (\(item.versionString, privacy: .public))")
     }
 
+    /// The update is unpacked: for the installer pkg this comes right after the administrator
+    /// password prompt, which hands focus back to whichever app was frontmost. A menu bar app is
+    /// never frontmost by itself (and isn't in Command-Tab), so without this the "Install and
+    /// Relaunch" window Sparkle shows next is left behind the other apps' windows.
+    func updater(_ updater: SPUUpdater, didExtractUpdate item: SUAppcastItem) {
+        updateLog.info("Extracted update \(item.displayVersionString, privacy: .public); bringing the install window forward")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            NSApp.activate()
+            for window in NSApp.windows where window.isVisible && window.canBecomeKey {
+                window.orderFrontRegardless()
+            }
+        }
+    }
+
     func updater(_ updater: SPUUpdater, willInstallUpdate item: SUAppcastItem) {
         updateLog.info("Will install update \(item.displayVersionString, privacy: .public)")
     }
@@ -65,12 +80,11 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStand
     }
 
     func updater(_ updater: SPUUpdater, didAbortWithError error: Error) {
-        updateLog.error("Update aborted: \(error.localizedDescription, privacy: .public)")
-    }
-
-    func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: Error?) {
-        if let error {
-            updateLog.info("Update cycle finished: \(error.localizedDescription, privacy: .public)")
+        // "You're up to date" also arrives here; it isn't a failure.
+        if (error as NSError).code == Int(SUError.noUpdateError.rawValue) {
+            updateLog.info("No update available")
+        } else {
+            updateLog.error("Update aborted: \(error.localizedDescription, privacy: .public)")
         }
     }
 }
