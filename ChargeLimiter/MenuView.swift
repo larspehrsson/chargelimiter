@@ -1,0 +1,243 @@
+import AppKit
+import Combine
+import SwiftUI
+
+private struct RemovalAlert: Identifiable {
+    let id = UUID()
+    let title: String
+    let message: String
+}
+
+struct MenuView: View {
+    // Receive the shared viewModel from the parent.
+    @ObservedObject var viewModel: MenuViewModel
+
+    @State private var showInstallHelperConfirm = false
+    @State private var installAlert: RemovalAlert?
+    @State private var installInProgress = false
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            // Display the current battery percentage.
+            Text(String(format: "Battery: %.0f%%", viewModel.batteryLevel))
+                .padding(.horizontal)
+                .padding(.top)
+
+            Divider()
+
+            // A toggle switch to enable or disable the charging limit.
+            Toggle(isOn: $viewModel.isChargeLimitEnabled) {
+                Text("Limit charging to \(Int(viewModel.limitTarget))%")
+            }
+            .padding(.horizontal)
+
+            // Configure target in 5% steps (50%...95%).
+            HStack {
+                // Text("Target")
+                // Spacer()
+                Menu("Set target") {
+                    ForEach(Array(stride(from: 50, through: 95, by: 5)), id: \.self) { v in
+                        Button("\(v)%") { viewModel.limitTarget = Double(v) }
+                    }
+                }
+            }
+            .padding(.horizontal)
+
+            // A button to allow the battery to charge fully to 100% one time.
+            Button(viewModel.isToppingUp ? "Cancel Top Up" : "Top Up to 100%") {
+                if viewModel.isToppingUp {
+                    viewModel.cancelTopUp()
+                } else {
+                    viewModel.topUp()
+                }
+            }
+            .padding([.horizontal, .top])
+
+            Divider()
+
+            Menu("About ChargeLimiter") {
+                Button("About") { NSApp.orderFrontStandardAboutPanel(nil) }
+
+                Divider()
+
+                if viewModel.helperInstalled {
+                    Text("Helper: Installed")
+                        .foregroundStyle(.secondary)
+                } else {
+                    Button("Install Helper…") {
+                        showInstallHelperConfirm = true
+                    }
+                    .disabled(installInProgress)
+                }
+            }
+            .padding(.horizontal)
+
+            Divider()
+
+            // A button to quit the application.
+            Button("Quit") {
+                NSApplication.shared.terminate(nil)
+            }
+            .padding([.horizontal, .bottom])
+        }
+        .confirmationDialog(
+            "Install the privileged helper?",
+            isPresented: $showInstallHelperConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("Install Helper") {
+                installInProgress = true
+                viewModel.installHelper { result in
+                    installInProgress = false
+                    switch result {
+                    case .success:
+                        installAlert = RemovalAlert(
+                            title: "Helper Installed",
+                            message: "The privileged helper was installed successfully."
+                        )
+                    case let .failure(error):
+                        installAlert = RemovalAlert(
+                            title: "Installation Failed",
+                            message: error.localizedDescription
+                        )
+                    }
+                }
+            }
+            .disabled(installInProgress)
+            Button("Cancel", role: .cancel) { }
+        }
+        .alert(item: $installAlert) { alert in
+            Alert(title: Text(alert.title), message: Text(alert.message))
+        }
+    }
+}
+
+@MainActor
+class MenuViewModel: ObservableObject {
+    @Published var batteryLevel: Double = 0
+    @Published var isCharging: Bool = false
+    @Published var helperInstalled: Bool = PrivilegedHelperManager.shared.isHelperInstalled
+    @Published var isChargeLimitEnabled: Bool = false {
+        didSet {
+            // When the user flips the toggle, apply the new setting.
+            UserDefaults.standard.set(isChargeLimitEnabled, forKey: "ChargeLimiter.enabled")
+            applyChargeLimitState()
+        }
+    }
+
+    private var batteryManager = BatteryManager()
+    @Published var isToppingUp = false
+    @Published var limitTarget: Double = {
+        let stored = UserDefaults.standard.double(forKey: "ChargeLimiter.limitTarget")
+        return stored == 0 ? 75 : stored
+    }() {
+        didSet {
+            // Snap to 5% increments and persist.
+            let snapped = Double(Int(limitTarget / 5.0) * 5)
+            if snapped != limitTarget { limitTarget = snapped; return }
+            UserDefaults.standard.set(limitTarget, forKey: "ChargeLimiter.limitTarget")
+            if isChargeLimitEnabled { updateChargingLogic() }
+        }
+    }
+    private let resumeGap: Double = 2  // Resume charging once we drop this much below the limit
+
+    init() {
+        // Fetch the initial state asynchronously on the main thread.
+        // This gives the UI time to set up before the first value arrives.
+        DispatchQueue.main.async {
+            let (level, isCharging) = self.batteryManager.getBatteryStatus()
+            self.batteryLevel = level
+            self.isCharging = isCharging
+            // Restore last enabled state after loading initial battery status
+            let savedEnabled = UserDefaults.standard.object(forKey: "ChargeLimiter.enabled") as? Bool ?? false
+            self.isChargeLimitEnabled = savedEnabled
+        }
+
+        batteryManager.start { [weak self] level, isCharging in
+            guard let self = self else { return }
+            self.batteryLevel = level
+            self.isCharging = isCharging
+            self.updateChargingLogic()
+        }
+    }
+
+    func topUp() {
+        print("Top Up requested.")
+        isToppingUp = true
+        isChargeLimitEnabled = false  // Allow charging
+    }
+
+    func cancelTopUp() {
+        print("Top Up cancelled by user.")
+        isToppingUp = false
+        isChargeLimitEnabled = true  // Reinstate limit immediately
+    }
+
+    private func updateChargingLogic() {
+        // This is the core logic of the app.
+        guard isChargeLimitEnabled else {
+            // If the limit is disabled, we don't need to do anything unless we just topped up.
+            if isToppingUp && batteryLevel >= 99 {
+                isToppingUp = false
+                isChargeLimitEnabled = true  // Re-enable the limit after topping up.
+            }
+            return
+        }
+
+        // If the limit is enabled, check the battery level using our hysteresis window.
+        let resumeThreshold = max(0, limitTarget - resumeGap)
+        let stopThreshold = min(100, limitTarget)
+
+        let currentlyLimited = PrivilegedHelperManager.shared.chargingWasLimited
+
+        if batteryLevel <= resumeThreshold && currentlyLimited {
+            print("Battery <= \(resumeThreshold)% with limit active, enabling charging.")
+            PrivilegedHelperManager.shared.setChargeLimit(enabled: false) { success in
+                if !success { print("Failed to enable charging.") }
+            }
+        } else if batteryLevel >= stopThreshold && !currentlyLimited {
+            print("Battery >= \(stopThreshold)% with limit idle, disabling charging.")
+            PrivilegedHelperManager.shared.setChargeLimit(enabled: true) { success in
+                if !success { print("Failed to disable charging.") }
+            }
+        }
+    }
+
+    private func applyChargeLimitState() {
+        if isChargeLimitEnabled {
+            // If the user enables the limit manually, cancel any ongoing top up.
+            if isToppingUp { isToppingUp = false }
+            // If the user just enabled the limit, check if we need to disable charging now.
+            let stopThreshold = min(100, limitTarget)
+            if batteryLevel >= stopThreshold {
+                print("Charge limit enabled by user, disabling charging (>=\(stopThreshold)%).")
+                PrivilegedHelperManager.shared.setChargeLimit(enabled: true) { success in
+                    if !success { print("Failed to disable charging.") }
+                }
+            }
+        } else {
+            // If the user disabled the limit, ensure charging is enabled.
+            print("Charge limit disabled by user, enabling charging.")
+            PrivilegedHelperManager.shared.setChargeLimit(enabled: false) { success in
+                if !success { print("Failed to enable charging.") }
+            }
+        }
+    }
+
+    func installHelper(completion: @escaping (Result<Void, Error>) -> Void) {
+        PrivilegedHelperManager.shared.installHelper { [weak self] ok in
+            DispatchQueue.main.async {
+                self?.helperInstalled = PrivilegedHelperManager.shared.isHelperInstalled
+                if ok {
+                    completion(.success(()))
+                } else {
+                    completion(.failure(NSError(
+                        domain: "ChargeLimiter", code: -1,
+                        userInfo: [NSLocalizedDescriptionKey: "Failed to install the privileged helper."]
+                    )))
+                }
+            }
+        }
+    }
+
+}

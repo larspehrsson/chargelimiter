@@ -1,0 +1,23 @@
+# macOS
+.DS_Store
+
+# Build output
+/build/
+/build_out/
+/dist/
+DerivedData/
+
+# Xcode per-user state
+xcuserdata/
+*.xcuserstate
+
+# Local tool settings
+.claude/settings.local.json
+.cursor/
+
+# Signing material (never commit)
+*.p12
+*.p8
+*.cer
+*.mobileprovision
+.netrc

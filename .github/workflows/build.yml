@@ -1,0 +1,159 @@
+name: build
+
+# Builds a signed and notarized ChargeLimiter installer (.pkg) and publishes it:
+#   - push to main  -> the "latest" release (its files replaced on every build)
+#   - push a v* tag -> a versioned release, e.g. tag v1.2.0 -> release "ChargeLimiter 1.2.0"
+#   - manual run on main -> same as a push to main
+#   - pull requests -> build only (files kept as a workflow artifact)
+#
+# Actions are pinned to commits (tag in a comment): this job holds the Apple signing keys.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths-ignore: ["**.md", "docs/**"]
+  pull_request:
+  workflow_dispatch:
+
+# major.minor of the builds from main (the patch is the run number).
+env:
+  BASE_VERSION: "1.0"
+
+# One run at a time per ref, so the "latest" release never mixes two builds' files.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    # The project targets macOS 26, so it needs the Xcode 26 SDK.
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Version
+        id: version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            v="${GITHUB_REF_NAME#v}"
+          else
+            v="$BASE_VERSION.$GITHUB_RUN_NUMBER"
+          fi
+          echo "Version $v"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      # With the APPLE_* secrets: import the Developer ID certificate(s) into a temporary keychain
+      # and write the App Store Connect API key for notarytool. Without them: signed ad-hoc.
+      # The installer certificate is optional: without it the pkgs are unsigned, but the app
+      # inside them is still signed, notarized and stapled.
+      - name: Apple signing
+        env:
+          CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          INSTALLER_CERTIFICATE: ${{ secrets.APPLE_INSTALLER_CERTIFICATE }}
+          INSTALLER_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_INSTALLER_CERTIFICATE_PASSWORD }}
+          INSTALLER_IDENTITY: ${{ secrets.APPLE_INSTALLER_IDENTITY }}
+          API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          API_KEY: ${{ secrets.APPLE_API_KEY }}
+          API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+        run: |
+          if [ -z "$CERTIFICATE" ]; then
+            echo "No Apple secrets: signed ad-hoc, not notarized"
+            { echo "CODESIGN_IDENTITY=-"; echo "INSTALLER_IDENTITY="; } >> "$GITHUB_ENV"
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          kc_pass="$(uuidgen)"
+          security create-keychain -p "$kc_pass" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$kc_pass" "$keychain"
+
+          import_p12() { # base64-p12 password
+            printf '%s' "$1" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+            security import "$RUNNER_TEMP/cert.p12" -P "$2" -A -t cert -f pkcs12 -k "$keychain" \
+              -T /usr/bin/codesign -T /usr/bin/pkgbuild -T /usr/bin/productbuild
+            rm -f "$RUNNER_TEMP/cert.p12"
+          }
+          import_p12 "$CERTIFICATE" "$CERTIFICATE_PASSWORD"
+          if [ -n "$INSTALLER_CERTIFICATE" ]; then
+            import_p12 "$INSTALLER_CERTIFICATE" "$INSTALLER_CERTIFICATE_PASSWORD"
+          fi
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kc_pass" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          security find-identity -v -p basic "$keychain"
+
+          if [ -n "$INSTALLER_IDENTITY" ]; then
+            echo "INSTALLER_IDENTITY=$INSTALLER_IDENTITY" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No APPLE_INSTALLER_IDENTITY secret: the pkgs are unsigned (the app inside is notarized)"
+            echo "INSTALLER_IDENTITY=" >> "$GITHUB_ENV"
+          fi
+
+          # Secrets pasted with a trailing newline or spaces break notarytool's checks.
+          API_ISSUER="$(printf '%s' "$API_ISSUER" | tr -d '[:space:]')"
+          API_KEY="$(printf '%s' "$API_KEY" | tr -d '[:space:]')"
+          uuid='^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$'
+          if ! [[ "$API_ISSUER" =~ $uuid ]]; then
+            echo "::error::APPLE_API_ISSUER must be the Issuer ID (a UUID) from App Store Connect > Users and Access > Integrations; it is ${#API_ISSUER} characters long"
+            [[ "$API_KEY" =~ $uuid ]] && echo "::error::APPLE_API_KEY looks like a UUID: the key ID and issuer secrets may be swapped"
+            exit 1
+          fi
+          key="$RUNNER_TEMP/AuthKey.p8"
+          printf '%s\n' "$API_PRIVATE_KEY" > "$key"
+          {
+            echo "CODESIGN_IDENTITY=$SIGNING_IDENTITY"
+            echo "NOTARIZE=1"
+            echo "NOTARY_KEY_PATH=$key"
+            echo "NOTARY_KEY_ID=$API_KEY"
+            echo "NOTARY_ISSUER=$API_ISSUER"
+          } >> "$GITHUB_ENV"
+
+      - name: Build, sign and package
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          xcodebuild -version
+          ./build.sh package
+          ls -la dist
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ChargeLimiter-${{ steps.version.outputs.version }}
+          path: dist/*.pkg
+
+      - name: Publish to the latest release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          notes="Version $VERSION, built from ${GITHUB_SHA:0:7}. Open ChargeLimiter-$VERSION.pkg to install the app and its helper; the -Uninstall.pkg removes both."
+          gh release view latest >/dev/null 2>&1 \
+            || gh release create latest --latest --target "$GITHUB_SHA" --title "Latest build" --notes "$notes"
+          for a in $(gh release view latest --json assets --jq '.assets[].name'); do
+            gh release delete-asset latest "$a" --yes
+          done
+          gh release upload latest dist/*.pkg --clobber
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/latest" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+          gh release edit latest --prerelease=false --latest \
+            --title "Latest build ($VERSION, $(LC_ALL=C date -u '+%b %-d, %Y'))" --notes "$notes"
+
+      - name: Publish the tagged release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --verify-tag --title "ChargeLimiter $VERSION" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" dist/*.pkg --clobber
+
+      - name: Clean up keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
