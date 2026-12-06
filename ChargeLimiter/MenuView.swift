@@ -55,6 +55,12 @@ struct MenuView: View {
 
             Divider()
 
+            // Start ChargeLimiter at login, so the limit applies without opening the app by hand.
+            Toggle("Launch at Login", isOn: launchAtLoginBinding)
+                .padding(.horizontal)
+
+            Divider()
+
             Menu("About ChargeLimiter") {
                 Button("About") { NSApp.orderFrontStandardAboutPanel(nil) }
 
@@ -109,6 +115,25 @@ struct MenuView: View {
         .alert(item: $installAlert) { alert in
             Alert(title: Text(alert.title), message: Text(alert.message))
         }
+        // The user can also change it in System Settings › Login Items: re-read it on each open.
+        .onAppear { viewModel.launchAtLoginEnabled = LaunchAtLoginManager.isEnabled() }
+    }
+
+    private var launchAtLoginBinding: Binding<Bool> {
+        Binding(
+            get: { viewModel.launchAtLoginEnabled },
+            set: { newValue in
+                do {
+                    try LaunchAtLoginManager.setEnabled(newValue)
+                } catch {
+                    installAlert = RemovalAlert(
+                        title: "Unable to Update Launch at Login",
+                        message: error.localizedDescription
+                    )
+                }
+                viewModel.launchAtLoginEnabled = LaunchAtLoginManager.isEnabled()
+            }
+        )
     }
 }
 
@@ -117,6 +142,7 @@ class MenuViewModel: ObservableObject {
     @Published var batteryLevel: Double = 0
     @Published var isCharging: Bool = false
     @Published var helperInstalled: Bool = PrivilegedHelperManager.shared.isHelperInstalled
+    @Published var launchAtLoginEnabled: Bool = LaunchAtLoginManager.isEnabled()
     @Published var isChargeLimitEnabled: Bool = false {
         didSet {
             // When the user flips the toggle, apply the new setting.
