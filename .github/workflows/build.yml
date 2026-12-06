@@ -192,6 +192,20 @@ jobs:
           gh release edit latest --prerelease=false --latest \
             --title "Latest build ($VERSION, $(LC_ALL=C date -u '+%b %-d, %Y'))" --notes "$notes"
 
+      # GitHub dates a release by when it was first published, which editing it doesn't change,
+      # so the repository page called every build as old as the first. A draft published again
+      # is dated now. (For a second its files are a draft's: an update check then fails and
+      # comes again later.) Cosmetic, so it can't fail the build; the second command runs
+      # whatever the first did, so the release is never left a draft.
+      - name: Date the release now
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release edit latest --draft=true >/dev/null || true
+          gh release edit latest --draft=false --latest
+
       - name: Publish the tagged release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
