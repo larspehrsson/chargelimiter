@@ -225,6 +225,9 @@ class MenuViewModel: ObservableObject {
             self.batteryLevel = level
             self.isCharging = isCharging
             self.updateChargingLogic()
+            // Keeps "macOS charge limit" current after plugging in or unplugging (onAppear of a
+            // native menu doesn't run every time the menu opens).
+            self.refreshMacOSLimit()
         }
     }
 
