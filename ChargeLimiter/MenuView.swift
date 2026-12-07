@@ -157,6 +157,9 @@ struct MenuView: View {
     }
 
     private var macOSLimitLabel: String {
+        if let pending = viewModel.pendingLimit {
+            return pending == 100 ? "Charge Limit: switching off…" : "Charge Limit: changing to \(pending)%…"
+        }
         switch viewModel.macOSLimit {
         case nil: return "Charge Limit: unknown (on battery)"
         case 100?: return "Charge Limit: none"
@@ -223,6 +226,11 @@ class MenuViewModel: ObservableObject {
     @Published var launchAtLoginEnabled: Bool = LaunchAtLoginManager.isEnabled()
     /// macOS 27+: the limit macOS reports (100 = none), nil while unknown or on battery power.
     @Published var macOSLimit: Int?
+    /// macOS 27+: a limit ChargeLimiter has asked for that macOS hasn't applied yet (100 = none).
+    /// PowerUIAgent re-reads the setting at once but only applies it at its next check, which
+    /// comes about once a minute or when the power source changes.
+    @Published var pendingLimit: Int?
+    private var pendingLimitTimer: Timer?
     /// Energy Mode for battery and adapter power; nil until read, or if this Mac has none.
     @Published var energyModes: EnergyModeSettings?
     @Published var isChargeLimitEnabled: Bool = false {
@@ -416,13 +424,16 @@ class MenuViewModel: ObservableObject {
             PrivilegedHelperManager.shared.setNativeChargeLimit(percent) { [weak self] ok, error in
                 if ok {
                     NativeChargeLimit.limitWasSetByApp = true
+                    self?.watchForAppliedLimit(percent)
                 } else {
                     print("Setting the macOS charge limit failed: \(error ?? "unknown error")")
+                    self?.refreshMacOSLimit()
                 }
-                self?.refreshMacOSLimit()
             }
         } else if NativeChargeLimit.limitWasSetByApp {
-            NativeChargeLimit.disable { [weak self] _ in self?.refreshMacOSLimit() }
+            NativeChargeLimit.disable { [weak self] ok in
+                if ok { self?.watchForAppliedLimit(100) } else { self?.refreshMacOSLimit() }
+            }
         }
     }
 
@@ -454,8 +465,32 @@ class MenuViewModel: ObservableObject {
         guard NativeChargeLimit.isActive else { return }
         DispatchQueue.global(qos: .utility).async {
             let limit = NativeChargeLimit.currentLimit()
-            DispatchQueue.main.async { self.macOSLimit = limit }
+            DispatchQueue.main.async {
+                self.macOSLimit = limit
+                if limit != nil, limit == self.pendingLimit { self.stopWatchingForAppliedLimit() }
+            }
         }
+    }
+
+    /// Shows the new limit as pending, and checks every 5 seconds until macOS reports it (or
+    /// gives up after 3 minutes; on battery power macOS reports no limit at all).
+    private func watchForAppliedLimit(_ limit: Int) {
+        stopWatchingForAppliedLimit()
+        pendingLimit = limit
+        let deadline = Date().addingTimeInterval(180)
+        pendingLimitTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if Date() > deadline { self.stopWatchingForAppliedLimit() } else { self.refreshMacOSLimit() }
+            }
+        }
+        refreshMacOSLimit()
+    }
+
+    private func stopWatchingForAppliedLimit() {
+        pendingLimitTimer?.invalidate()
+        pendingLimitTimer = nil
+        pendingLimit = nil
     }
 
     func installHelper(completion: @escaping (Result<Void, Error>) -> Void) {
