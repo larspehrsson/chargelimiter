@@ -6,7 +6,8 @@ A macOS menu bar app that stops your MacBook's battery charging at a level you c
 
 - **Charge limit:** pick a target from 50% to 95%. Charging stops when the battery reaches it, and resumes when it drops 2% below.
 - **Top Up to 100%:** charge fully once, for example before a trip. The limit comes back on by itself afterwards (on macOS 27, once you unplug the Mac).
-- **Menu bar status:** the icon shows whether the limit is on.
+- **Menu bar status:** the icon shows whether the limit is on. Under **Menu Bar Icon**, show or hide the battery icon and the percentage, and pick a horizontal or vertical battery.
+- **Energy Mode:** switch between Automatic, Low Power and High Power, separately for battery and adapter power, as in **System Settings › Battery**. Only the modes your Mac supports are shown.
 - **Launch at Login:** start ChargeLimiter when you log in, so the limit is always applied. It's a login item, listed under System Settings › General › Login Items.
 - **Automatic updates:** checks daily for a new version and offers to install it, or check now with **About ChargeLimiter › Check for Updates…**. Installing an update asks for an administrator password, because it also updates the helper.
 

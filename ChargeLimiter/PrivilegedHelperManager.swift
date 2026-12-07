@@ -48,6 +48,22 @@ class PrivilegedHelperManager {
         }
     }
 
+    func setEnergyMode(
+        _ mode: EnergyMode, key: String, source: EnergyModeSource,
+        completion: @escaping (Bool, String?) -> Void
+    ) {
+        guard let proxy = helperProxy(onError: { completion(false, $0) }) else {
+            completion(false, "No connection to the helper")
+            return
+        }
+        proxy.setEnergyMode(
+            key as NSString, value: NSNumber(value: mode.rawValue),
+            onBattery: NSNumber(value: source == .battery)
+        ) { success, error in
+            DispatchQueue.main.async { completion(success.boolValue, error as String?) }
+        }
+    }
+
     private func helperProxy(onError: @escaping (String) -> Void) -> HelperProtocol? {
         if connection == nil {
             let conn = NSXPCConnection(machServiceName: helperLabel, options: .privileged)

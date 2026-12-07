@@ -8,6 +8,9 @@ struct MenuView: View {
     @ObservedObject private var updater = AppUpdater.shared
 
     @State private var installInProgress = false
+    @AppStorage(MenuBarIconSettings.showIconKey) private var showIcon = true
+    @AppStorage(MenuBarIconSettings.showPercentageKey) private var showPercentage = true
+    @AppStorage(MenuBarIconSettings.verticalKey) private var verticalBattery = false
     @State private var uninstallInProgress = false
 
     var body: some View {
@@ -16,6 +19,16 @@ struct MenuView: View {
             Text(String(format: "Battery: %.0f%%", viewModel.batteryLevel))
                 .padding(.horizontal)
                 .padding(.top)
+
+            if NativeChargeLimit.isActive {
+                Text(macOSLimitLabel)
+                    .padding(.horizontal)
+            }
+
+            if let label = energyModeLabel {
+                Text(label)
+                    .padding(.horizontal)
+            }
 
             Divider()
 
@@ -37,12 +50,6 @@ struct MenuView: View {
             }
             .padding(.horizontal)
 
-            if NativeChargeLimit.isActive {
-                Text(macOSLimitLabel)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal)
-            }
-
             // A button to allow the battery to charge fully to 100% one time.
             Button(viewModel.isToppingUp ? "Cancel Top Up" : "Top Up to 100%") {
                 if viewModel.isToppingUp {
@@ -52,6 +59,40 @@ struct MenuView: View {
                 }
             }
             .padding([.horizontal, .top])
+
+            Divider()
+
+            if let energy = viewModel.energyModes {
+                Menu("Energy Mode") {
+                    ForEach(EnergyModeSource.allCases) { source in
+                        Section(source.title) {
+                            ForEach(energy.supported) { mode in
+                                Toggle(mode.title, isOn: Binding(
+                                    get: { energy.mode(for: source) == mode },
+                                    set: { if $0 { viewModel.setEnergyMode(mode, for: source) } }
+                                ))
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal)
+            }
+
+            // The icon and the percentage can each be hidden, but not both.
+            Menu("Menu Bar Icon") {
+                Toggle("Show Battery Icon", isOn: $showIcon)
+                    .disabled(showIcon && !showPercentage)
+                Toggle("Show Percentage", isOn: $showPercentage)
+                    .disabled(showPercentage && !showIcon)
+                Section("Battery") {
+                    Toggle("Horizontal", isOn: Binding(
+                        get: { !verticalBattery }, set: { if $0 { verticalBattery = false } }))
+                    Toggle("Vertical", isOn: Binding(
+                        get: { verticalBattery }, set: { if $0 { verticalBattery = true } }))
+                }
+                .disabled(!showIcon)
+            }
+            .padding(.horizontal)
 
             Divider()
 
@@ -102,14 +143,24 @@ struct MenuView: View {
         .onAppear {
             viewModel.launchAtLoginEnabled = LaunchAtLoginManager.isEnabled()
             viewModel.refreshMacOSLimit()
+            viewModel.refreshEnergyModes()
         }
+    }
+
+    /// "Energy Mode: Low Power", or both modes when battery and adapter differ.
+    private var energyModeLabel: String? {
+        guard let energy = viewModel.energyModes,
+              let battery = energy.battery, let adapter = energy.adapter
+        else { return nil }
+        if battery == adapter { return "Energy Mode: \(battery.title)" }
+        return "Energy Mode: \(battery.title) on battery, \(adapter.title) on adapter"
     }
 
     private var macOSLimitLabel: String {
         switch viewModel.macOSLimit {
-        case nil: return "macOS charge limit: unknown (on battery)"
-        case 100?: return "macOS charge limit: none"
-        case let limit?: return "macOS charge limit: \(limit)%"
+        case nil: return "Charge Limit: unknown (on battery)"
+        case 100?: return "Charge Limit: none"
+        case let limit?: return "Charge Limit: \(limit)%"
         }
     }
 
@@ -172,6 +223,8 @@ class MenuViewModel: ObservableObject {
     @Published var launchAtLoginEnabled: Bool = LaunchAtLoginManager.isEnabled()
     /// macOS 27+: the limit macOS reports (100 = none), nil while unknown or on battery power.
     @Published var macOSLimit: Int?
+    /// Energy Mode for battery and adapter power; nil until read, or if this Mac has none.
+    @Published var energyModes: EnergyModeSettings?
     @Published var isChargeLimitEnabled: Bool = false {
         didSet {
             // When the user flips the toggle, apply the new setting.
@@ -225,9 +278,10 @@ class MenuViewModel: ObservableObject {
             self.batteryLevel = level
             self.isCharging = isCharging
             self.updateChargingLogic()
-            // Keeps "macOS charge limit" current after plugging in or unplugging (onAppear of a
+            // Keeps the menu's "Charge Limit" line current after plugging in or unplugging (onAppear of a
             // native menu doesn't run every time the menu opens).
             self.refreshMacOSLimit()
+            self.refreshEnergyModes()
         }
     }
 
@@ -369,6 +423,29 @@ class MenuViewModel: ObservableObject {
             }
         } else if NativeChargeLimit.limitWasSetByApp {
             NativeChargeLimit.disable { [weak self] _ in self?.refreshMacOSLimit() }
+        }
+    }
+
+    /// Reads the Energy Mode settings (they can also be changed in System Settings).
+    func refreshEnergyModes() {
+        DispatchQueue.global(qos: .utility).async {
+            let settings = EnergyModeSettings.read()
+            DispatchQueue.main.async {
+                if self.energyModes != settings { self.energyModes = settings }
+            }
+        }
+    }
+
+    func setEnergyMode(_ mode: EnergyMode, for source: EnergyModeSource) {
+        guard let settings = energyModes, settings.mode(for: source) != mode else { return }
+        PrivilegedHelperManager.shared.setEnergyMode(mode, key: settings.key, source: source) {
+            [weak self] ok, error in
+            if !ok {
+                Alerts.inform(
+                    "Couldn't change the energy mode",
+                    error ?? "The privileged helper didn't respond.")
+            }
+            self?.refreshEnergyModes()
         }
     }
 

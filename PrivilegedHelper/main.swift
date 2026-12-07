@@ -42,6 +42,11 @@ protocol HelperProtocol {
         _ disabled: NSNumber, withReply reply: @escaping (NSNumber, NSString?) -> Void)
     func setNativeChargeLimit(
         _ percent: NSNumber, withReply reply: @escaping (NSNumber, NSString?) -> Void)
+    /// Energy Mode (System Settings › Battery) for battery or adapter power: `pmset -b|-c`
+    /// with `powermode` 0...2 or `lowpowermode` 0...1.
+    func setEnergyMode(
+        _ key: NSString, value: NSNumber, onBattery: NSNumber,
+        withReply reply: @escaping (NSNumber, NSString?) -> Void)
 }
 
 // --- macOS 27+: macOS's own charge limit ---
@@ -80,7 +85,39 @@ private func setNativeLimit(_ percent: Int) -> String? {
     return nil
 }
 
+// --- Energy Mode ---
+// The same setting as System Settings › Battery › Energy Mode. Only these keys and values are
+// accepted, so the helper can't be used to change any other power setting.
+private func applyEnergyMode(key: String, value: Int, onBattery: Bool) -> String? {
+    let allowed: [String: ClosedRange<Int>] = ["powermode": 0...2, "lowpowermode": 0...1]
+    guard let range = allowed[key], range.contains(value) else {
+        return "Energy mode \(key) \(value) is not allowed"
+    }
+    let arguments = [onBattery ? "-b" : "-c", key, String(value)]
+    let result = run("/usr/bin/pmset", arguments)
+    if result.status != 0 {
+        return "pmset \(arguments.joined(separator: " ")) failed (\(result.status)): \(result.output)"
+    }
+    return nil
+}
+
 final class Helper: NSObject, HelperProtocol {
+    func setEnergyMode(
+        _ key: NSString, value: NSNumber, onBattery: NSNumber,
+        withReply reply: @escaping (NSNumber, NSString?) -> Void
+    ) {
+        let source = onBattery.boolValue ? "battery" : "power adapter"
+        logger.info("Setting energy mode on \(source, privacy: .public): \(key as String, privacy: .public) \(value.intValue)")
+        if let error = applyEnergyMode(
+            key: key as String, value: value.intValue, onBattery: onBattery.boolValue)
+        {
+            logger.error("Setting energy mode failed: \(error, privacy: .public)")
+            reply(0, error as NSString)
+        } else {
+            reply(1, nil)
+        }
+    }
+
     func setNativeChargeLimit(
         _ percent: NSNumber, withReply reply: @escaping (NSNumber, NSString?) -> Void
     ) {
