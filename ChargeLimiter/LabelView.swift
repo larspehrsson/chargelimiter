@@ -6,21 +6,26 @@ enum MenuBarIconSettings {
     static let showIconKey = "ChargeLimiter.menuBar.showIcon"
     static let showPercentageKey = "ChargeLimiter.menuBar.showPercentage"
     static let verticalKey = "ChargeLimiter.menuBar.verticalBattery"
+    static let keepAliveIconKey = "ChargeLimiter.menuBar.keepAliveIcon"
 }
 
 struct LabelView: View {
     // Receive the shared viewModel from the parent.
     @ObservedObject var viewModel: MenuViewModel
+    @ObservedObject private var keepAlive = KeepAliveManager.shared
 
     @AppStorage(MenuBarIconSettings.showIconKey) private var showIcon = true
     @AppStorage(MenuBarIconSettings.showPercentageKey) private var showPercentage = true
     @AppStorage(MenuBarIconSettings.verticalKey) private var verticalBattery = false
+    @AppStorage(MenuBarIconSettings.keepAliveIconKey) private var keepAliveIcon: KeepAliveIcon = .coffee
 
     var body: some View {
+        let showBattery = showIcon || !showPercentage
+        let showKeepAlive = keepAlive.isEnabled
         HStack(spacing: 4) {
-            // The menu can't hide both, but fall back to the icon if the settings say so anyway.
-            if showIcon || !showPercentage {
-                Image(nsImage: makeStatusNSImage())
+            // The menu can't hide both battery and percentage, and Keep Alive adds its icon when enabled.
+            if showBattery || showKeepAlive {
+                Image(nsImage: makeStatusNSImage(showBattery: showBattery, showKeepAlive: showKeepAlive))
             }
             if showPercentage {
                 Text(String(format: "%.0f%%", viewModel.batteryLevel))
@@ -48,23 +53,31 @@ struct LabelView: View {
     }
 
     // Render a single NSImage with an explicit tint, so the menu bar uses our colors.
-    private func makeStatusNSImage() -> NSImage {
-        // Grey when limiter disabled, white when enabled
-        let tintNSColor: NSColor = viewModel.isChargeLimitEnabled ? .white : .systemGray
-        let tint = Color(nsColor: tintNSColor)
+    private func makeStatusNSImage(showBattery: Bool, showKeepAlive: Bool) -> NSImage {
+        // Grey when limiter disabled, white when enabled; Keep Alive icon is always white when shown.
+        let batteryTint = Color(nsColor: viewModel.isChargeLimitEnabled ? .white : .systemGray)
+        let keepAliveTint = Color(nsColor: .white)
 
-        let icon: AnyView
-        if verticalBattery {
-            icon = AnyView(
-                VerticalBattery(level: viewModel.batteryLevel, charging: viewModel.isCharging, tint: tint)
-                    .frame(width: 10, height: 18))
-        } else {
-            // Single battery icon (preserves bolt when charging)
-            icon = AnyView(
-                Image(systemName: batteryIconName)
+        let icon = HStack(spacing: 4) {
+            if showKeepAlive {
+                Image(systemName: keepAliveIcon.symbolName)
                     .symbolRenderingMode(.monochrome)
-                    .foregroundColor(tint)
-                    .frame(width: 18, height: 18))
+                    .font(.system(size: keepAliveIcon.menuBarFontSize, weight: .medium))
+                    .foregroundStyle(keepAliveTint)
+                    .frame(minWidth: 15, minHeight: 18)
+            }
+            if showBattery {
+                if verticalBattery {
+                    VerticalBattery(level: viewModel.batteryLevel, charging: viewModel.isCharging, tint: batteryTint)
+                        .frame(width: 10, height: 18)
+                } else {
+                    // Single battery icon (preserves bolt when charging)
+                    Image(systemName: batteryIconName)
+                        .symbolRenderingMode(.monochrome)
+                        .foregroundColor(batteryTint)
+                        .frame(width: 18, height: 18)
+                }
+            }
         }
 
         let renderer = ImageRenderer(content: icon)

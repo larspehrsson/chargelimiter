@@ -41,6 +41,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ aNotification: Notification) {
         lifecycleLog.info("Terminating")
+        KeepAliveManager.shared.disable()
         // This is a crucial step.
         // Always re-enable charging when the app quits.
         print("Application is quitting. Re-enabling charging.")

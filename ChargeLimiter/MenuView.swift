@@ -5,12 +5,14 @@ import SwiftUI
 struct MenuView: View {
     // Receive the shared viewModel from the parent.
     @ObservedObject var viewModel: MenuViewModel
+    @ObservedObject private var keepAlive = KeepAliveManager.shared
     @ObservedObject private var updater = AppUpdater.shared
 
     @State private var installInProgress = false
     @AppStorage(MenuBarIconSettings.showIconKey) private var showIcon = true
     @AppStorage(MenuBarIconSettings.showPercentageKey) private var showPercentage = true
     @AppStorage(MenuBarIconSettings.verticalKey) private var verticalBattery = false
+    @AppStorage(MenuBarIconSettings.keepAliveIconKey) private var keepAliveIcon: KeepAliveIcon = .coffee
     @State private var uninstallInProgress = false
 
     var body: some View {
@@ -62,6 +64,34 @@ struct MenuView: View {
 
             Divider()
 
+            ForEach(KeepAliveMode.allCases) { item in
+                Toggle(
+                    keepAliveTitle(for: item),
+                    isOn: Binding(
+                        get: { keepAlive.mode == item },
+                        set: { enabled in keepAlive.setMode(item, enabled: enabled) }
+                    )
+                )
+                .padding(.horizontal)
+            }
+
+            Menu("Keep Alive For") {
+                Toggle("Indefinitely", isOn: Binding(
+                    get: { keepAlive.activeDuration == .indefinitely },
+                    set: { if $0 { keepAlive.setDuration(.indefinitely) } else { keepAlive.disable() } }
+                ))
+                Divider()
+                ForEach(KeepAliveDuration.timedPresets) { duration in
+                    Toggle(duration.title, isOn: Binding(
+                        get: { keepAlive.activeDuration == duration },
+                        set: { if $0 { keepAlive.setDuration(duration) } else { keepAlive.disable() } }
+                    ))
+                }
+            }
+            .padding(.horizontal)
+
+            Divider()
+
             if let energy = viewModel.energyModes {
                 Menu("Energy Mode") {
                     ForEach(EnergyModeSource.allCases) { source in
@@ -91,6 +121,16 @@ struct MenuView: View {
                         get: { verticalBattery }, set: { if $0 { verticalBattery = true } }))
                 }
                 .disabled(!showIcon)
+                Section("Keep Alive") {
+                    ForEach(KeepAliveIcon.allCases) { icon in
+                        Toggle(isOn: Binding(
+                            get: { keepAliveIcon == icon },
+                            set: { if $0 { keepAliveIcon = icon } }
+                        )) {
+                            Label(icon.title, systemImage: icon.symbolName)
+                        }
+                    }
+                }
             }
             .padding(.horizontal)
 
@@ -145,6 +185,13 @@ struct MenuView: View {
             viewModel.refreshMacOSLimit()
             viewModel.refreshEnergyModes()
         }
+    }
+
+    private func keepAliveTitle(for item: KeepAliveMode) -> String {
+        if keepAlive.mode == item, let remaining = keepAlive.remainingLabel {
+            return "\(item.title) (\(remaining))"
+        }
+        return item.title
     }
 
     /// "Energy Mode: Low Power", or both modes when battery and adapter differ.
