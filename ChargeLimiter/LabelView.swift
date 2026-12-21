@@ -1,12 +1,110 @@
 import AppKit
 import SwiftUI
 
-/// How the menu bar item looks; set in the menu's "Menu Bar Icon" submenu.
+/// How the menu bar item looks and behaves; set in the menu's "Menu Bar Icon" submenu.
 enum MenuBarIconSettings {
     static let showIconKey = "ChargeLimiter.menuBar.showIcon"
     static let showPercentageKey = "ChargeLimiter.menuBar.showPercentage"
     static let verticalKey = "ChargeLimiter.menuBar.verticalBattery"
     static let keepAliveIconKey = "ChargeLimiter.menuBar.keepAliveIcon"
+    static let rightClickActionKey = "ChargeLimiter.menuBar.rightClickAction"
+
+    static var rightClickAction: MenuBarRightClickAction {
+        guard let raw = UserDefaults.standard.string(forKey: rightClickActionKey),
+              let action = MenuBarRightClickAction(rawValue: raw)
+        else { return .openMenu }
+        return action
+    }
+}
+
+/// What right-clicking (or Control-clicking) the menu bar item does.
+enum MenuBarRightClickAction: String, CaseIterable, Identifiable {
+    case openMenu
+    case togglePreventSleep
+    case toggleKeepScreenOn
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .openMenu: "Open Menu"
+        case .togglePreventSleep: "Toggle Prevent Sleep"
+        case .toggleKeepScreenOn: "Toggle Keep Screen On"
+        }
+    }
+}
+
+/// Intercepts secondary clicks on the `MenuBarExtra` status item when configured to toggle a
+/// Keep Alive mode instead of opening the menu.
+final class StatusItemRightClickMonitor {
+    static let shared = StatusItemRightClickMonitor()
+
+    private var monitor: Any?
+    private var swallowedRightClick = false
+    private var swallowedControlClick = false
+
+    private init() {}
+
+    func start() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.rightMouseDown, .rightMouseUp, .leftMouseDown, .leftMouseUp]
+        ) { [weak self] event in
+            let type = event.type
+            let windowLevel = event.window?.level
+            let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            let swallow = MainActor.assumeIsolated {
+                self?.shouldSwallow(type: type, windowLevel: windowLevel, modifiers: modifiers) ?? false
+            }
+            return swallow ? nil : event
+        }
+    }
+
+    func shouldSwallow(
+        type: NSEvent.EventType,
+        windowLevel: NSWindow.Level?,
+        modifiers: NSEvent.ModifierFlags
+    ) -> Bool {
+        if type == .rightMouseUp && swallowedRightClick {
+            swallowedRightClick = false
+            return true
+        }
+        if type == .leftMouseUp && swallowedControlClick {
+            swallowedControlClick = false
+            return true
+        }
+
+        guard windowLevel == .statusBar else { return false }
+
+        let action = MenuBarIconSettings.rightClickAction
+        guard action != .openMenu else { return false }
+
+        switch type {
+        case .rightMouseDown:
+            swallowedRightClick = true
+            perform(action)
+            return true
+
+        case .leftMouseDown where modifiers == .control:
+            swallowedControlClick = true
+            perform(action)
+            return true
+
+        default:
+            return false
+        }
+    }
+
+    private func perform(_ action: MenuBarRightClickAction) {
+        switch action {
+        case .openMenu:
+            break
+        case .togglePreventSleep:
+            KeepAliveManager.shared.toggleMode(.preventSleep)
+        case .toggleKeepScreenOn:
+            KeepAliveManager.shared.toggleMode(.keepScreenOn)
+        }
+    }
 }
 
 struct LabelView: View {

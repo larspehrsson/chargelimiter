@@ -13,6 +13,7 @@ struct MenuView: View {
     @AppStorage(MenuBarIconSettings.showPercentageKey) private var showPercentage = true
     @AppStorage(MenuBarIconSettings.verticalKey) private var verticalBattery = false
     @AppStorage(MenuBarIconSettings.keepAliveIconKey) private var keepAliveIcon: KeepAliveIcon = .coffee
+    @AppStorage(MenuBarIconSettings.rightClickActionKey) private var rightClickAction: MenuBarRightClickAction = .openMenu
     @State private var uninstallInProgress = false
 
     var body: some View {
@@ -129,6 +130,14 @@ struct MenuView: View {
                         )) {
                             Label(icon.title, systemImage: icon.symbolName)
                         }
+                    }
+                }
+                Section("Right-Click") {
+                    ForEach(MenuBarRightClickAction.allCases) { action in
+                        Toggle(action.title, isOn: Binding(
+                            get: { rightClickAction == action },
+                            set: { if $0 { rightClickAction = action } }
+                        ))
                     }
                 }
             }

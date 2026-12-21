@@ -30,6 +30,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         lifecycleLog.info("Launched, version \(version, privacy: .public), pid \(ProcessInfo.processInfo.processIdentifier)")
         // Start Sparkle now, so scheduled update checks run without the menu being opened.
         _ = AppUpdater.shared
+        StatusItemRightClickMonitor.shared.start()
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

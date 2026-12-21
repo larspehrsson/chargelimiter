@@ -153,6 +153,12 @@ final class KeepAliveManager: ObservableObject {
         }
     }
 
+    /// Toggles `targetMode` on (indefinitely, or keeping any running timer when switching modes)
+    /// or off when it is already the active mode.
+    func toggleMode(_ targetMode: KeepAliveMode) {
+        setMode(targetMode, enabled: mode != targetMode)
+    }
+
     /// Toggles a specific Keep Alive mode on or off. Switching directly from one active mode to
     /// the other keeps any running duration timer intact.
     func setMode(_ targetMode: KeepAliveMode, enabled: Bool) {

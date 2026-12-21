@@ -9,7 +9,7 @@ A macOS menu bar app that stops your MacBook's battery charging at a level you c
 - **Keep Alive:** two modes, either indefinitely or for a preset duration (15 minutes to 8 hours):
   - **Prevent Sleep:** keeps the Mac, Wi-Fi, SSH and background agents running while still letting the display turn off and lock.
   - **Keep Screen On:** keeps the display on and prevents idle sleep.
-- **Menu bar status:** the icon shows whether the limit is on. Under **Menu Bar Icon**, show or hide the battery icon and the percentage, pick a horizontal or vertical battery, and choose which Keep Alive icon is added while Keep Alive is enabled.
+- **Menu bar status:** the icon shows whether the limit is on. Under **Menu Bar Icon**, show or hide the battery icon and the percentage, pick a horizontal or vertical battery, choose which Keep Alive icon is added while Keep Alive is enabled, and choose what right-clicking the icon does (open the menu, toggle Prevent Sleep, or toggle Keep Screen On).
 - **Energy Mode:** switch between Automatic, Low Power and High Power, separately for battery and adapter power, as in **System Settings › Battery**. Only the modes your Mac supports are shown.
 - **Launch at Login:** start ChargeLimiter when you log in, so the limit is always applied. It's a login item, listed under System Settings › General › Login Items.
 - **Automatic updates:** checks daily for a new version and offers to install it, or check now with **About ChargeLimiter › Check for Updates…**. Installing an update asks for an administrator password, because it also updates the helper.
