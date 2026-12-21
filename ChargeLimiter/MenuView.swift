@@ -7,6 +7,7 @@ struct MenuView: View {
     @ObservedObject var viewModel: MenuViewModel
     @ObservedObject private var keepAlive = KeepAliveManager.shared
     @ObservedObject private var updater = AppUpdater.shared
+    @ObservedObject private var notifications = NotificationManager.shared
 
     @State private var installInProgress = false
     @AppStorage(MenuBarIconSettings.showIconKey) private var showIcon = true
@@ -14,6 +15,10 @@ struct MenuView: View {
     @AppStorage(MenuBarIconSettings.verticalKey) private var verticalBattery = false
     @AppStorage(MenuBarIconSettings.keepAliveIconKey) private var keepAliveIcon: KeepAliveIcon = .coffee
     @AppStorage(MenuBarIconSettings.rightClickActionKey) private var rightClickAction: MenuBarRightClickAction = .openMenu
+    @AppStorage(NotificationSettings.chargeLimitReachedKey) private var notifyChargeLimitReached = true
+    @AppStorage(NotificationSettings.topUpCompleteKey) private var notifyTopUpComplete = true
+    @AppStorage(NotificationSettings.keepAliveExpiredKey) private var notifyKeepAliveExpired = true
+    @AppStorage(NotificationSettings.playSoundKey) private var notifyPlaySound = true
     @State private var uninstallInProgress = false
 
     var body: some View {
@@ -143,6 +148,23 @@ struct MenuView: View {
             }
             .padding(.horizontal)
 
+            Menu("Notifications") {
+                Toggle("Charge Limit Reached", isOn: notificationToggleBinding($notifyChargeLimitReached))
+                Toggle("Top Up Complete", isOn: notificationToggleBinding($notifyTopUpComplete))
+                Toggle("Keep Alive Timer Ended", isOn: notificationToggleBinding($notifyKeepAliveExpired))
+                Divider()
+                Toggle("Play Sound", isOn: $notifyPlaySound)
+                if notifications.isPermissionDenied {
+                    Divider()
+                    Text("Notifications Disabled in System Settings")
+                        .foregroundStyle(.secondary)
+                    Button("Open Notification Settings…") {
+                        notifications.openSystemSettings()
+                    }
+                }
+            }
+            .padding(.horizontal)
+
             Divider()
 
             // Start ChargeLimiter at login, so the limit applies without opening the app by hand.
@@ -175,6 +197,12 @@ struct MenuView: View {
 
                 Divider()
 
+                Button("Send Test Notification") {
+                    notifications.sendTestNotification()
+                }
+
+                Divider()
+
                 Button("Uninstall ChargeLimiter…") { confirmUninstall() }
                     .disabled(uninstallInProgress)
             }
@@ -193,6 +221,7 @@ struct MenuView: View {
             viewModel.launchAtLoginEnabled = LaunchAtLoginManager.isEnabled()
             viewModel.refreshMacOSLimit()
             viewModel.refreshEnergyModes()
+            notifications.refreshAuthorizationStatus()
         }
     }
 
@@ -272,6 +301,18 @@ struct MenuView: View {
             }
         )
     }
+
+    private func notificationToggleBinding(_ storage: Binding<Bool>) -> Binding<Bool> {
+        Binding(
+            get: { storage.wrappedValue },
+            set: { newValue in
+                storage.wrappedValue = newValue
+                if newValue {
+                    notifications.requestAuthorizationIfNeeded()
+                }
+            }
+        )
+    }
 }
 
 @MainActor
@@ -293,6 +334,9 @@ class MenuViewModel: ObservableObject {
         didSet {
             // When the user flips the toggle, apply the new setting.
             UserDefaults.standard.set(isChargeLimitEnabled, forKey: "ChargeLimiter.enabled")
+            if isChargeLimitEnabled {
+                chargeLimitNotified = batteryLevel >= limitTarget
+            }
             applyChargeLimitState()
         }
     }
@@ -307,6 +351,12 @@ class MenuViewModel: ObservableObject {
     private var topUpSawAdapter = UserDefaults.standard.bool(forKey: "ChargeLimiter.topUpSawAdapter") {
         didSet { UserDefaults.standard.set(topUpSawAdapter, forKey: "ChargeLimiter.topUpSawAdapter") }
     }
+    /// Prevents repeating the Top Up Complete notification while staying plugged in at 100% on macOS 27+.
+    private var topUpNotified = UserDefaults.standard.bool(forKey: "ChargeLimiter.topUpNotified") {
+        didSet { UserDefaults.standard.set(topUpNotified, forKey: "ChargeLimiter.topUpNotified") }
+    }
+    /// Prevents repeating the Charge Limit Reached notification until the battery drops below the resume threshold.
+    private var chargeLimitNotified = false
     @Published var limitTarget: Double = {
         let stored = UserDefaults.standard.double(forKey: "ChargeLimiter.limitTarget")
         return stored == 0 ? 75 : stored
@@ -316,6 +366,7 @@ class MenuViewModel: ObservableObject {
             let snapped = Double(Int(limitTarget / 5.0) * 5)
             if snapped != limitTarget { limitTarget = snapped; return }
             UserDefaults.standard.set(limitTarget, forKey: "ChargeLimiter.limitTarget")
+            chargeLimitNotified = batteryLevel >= limitTarget
             if isChargeLimitEnabled {
                 if NativeChargeLimit.isActive { applyNativeLimit() } else { updateChargingLogic() }
             }
@@ -330,10 +381,14 @@ class MenuViewModel: ObservableObject {
             let (level, isCharging) = self.batteryManager.getBatteryStatus()
             self.batteryLevel = level
             self.isCharging = isCharging
+            self.chargeLimitNotified = level >= self.limitTarget
             // Restore last enabled state after loading initial battery status
             let savedEnabled = UserDefaults.standard.object(forKey: "ChargeLimiter.enabled") as? Bool ?? false
             // A Top Up only makes sense with the limit off; drop a stale one.
-            if savedEnabled { self.isToppingUp = false }
+            if savedEnabled {
+                self.isToppingUp = false
+                self.topUpNotified = false
+            }
             self.isChargeLimitEnabled = savedEnabled
         }
 
@@ -392,6 +447,7 @@ class MenuViewModel: ObservableObject {
     func topUp() {
         print("Top Up requested.")
         topUpSawAdapter = false
+        topUpNotified = false
         isToppingUp = true
         isChargeLimitEnabled = false  // Allow charging
     }
@@ -399,6 +455,7 @@ class MenuViewModel: ObservableObject {
     func cancelTopUp() {
         print("Top Up cancelled by user.")
         isToppingUp = false
+        topUpNotified = false
         isChargeLimitEnabled = true  // Reinstate limit immediately
     }
 
@@ -408,6 +465,13 @@ class MenuViewModel: ObservableObject {
             // If the limit is disabled, we don't need to do anything unless we just topped up.
             guard isToppingUp else { return }
             if NativeChargeLimit.isActive {
+                if batteryLevel >= 99 && !topUpNotified {
+                    topUpNotified = true
+                    NotificationManager.shared.notifyTopUpComplete(
+                        limitPercent: Int(limitTarget),
+                        limitReenabled: false
+                    )
+                }
                 // macOS drains the battery down to its limit while plugged in, so turning the
                 // limit back on at 100% would undo the top up. It comes back once the Mac has
                 // been unplugged instead (and is only enforced on adapter power anyway).
@@ -415,22 +479,35 @@ class MenuViewModel: ObservableObject {
                     topUpSawAdapter = true
                 } else if topUpSawAdapter {
                     isToppingUp = false
+                    topUpNotified = false
                     isChargeLimitEnabled = true
                 }
             } else if batteryLevel >= 99 {
                 isToppingUp = false
+                topUpNotified = false
                 isChargeLimitEnabled = true  // Re-enable the limit after topping up.
+                NotificationManager.shared.notifyTopUpComplete(
+                    limitPercent: Int(limitTarget),
+                    limitReenabled: true
+                )
             }
             return
+        }
+
+        let resumeThreshold = max(0, limitTarget - resumeGap)
+        let stopThreshold = min(100, limitTarget)
+
+        if batteryLevel <= resumeThreshold {
+            chargeLimitNotified = false
+        } else if batteryLevel >= stopThreshold && !chargeLimitNotified {
+            chargeLimitNotified = true
+            NotificationManager.shared.notifyChargeLimitReached(limitPercent: Int(limitTarget))
         }
 
         // macOS 27+: the firmware enforces macOS's own limit; nothing to switch here.
         if NativeChargeLimit.isActive { return }
 
         // If the limit is enabled, check the battery level using our hysteresis window.
-        let resumeThreshold = max(0, limitTarget - resumeGap)
-        let stopThreshold = min(100, limitTarget)
-
         let currentlyLimited = PrivilegedHelperManager.shared.chargingWasLimited
 
         if batteryLevel <= resumeThreshold && currentlyLimited {
@@ -453,7 +530,10 @@ class MenuViewModel: ObservableObject {
         }
         if isChargeLimitEnabled {
             // If the user enables the limit manually, cancel any ongoing top up.
-            if isToppingUp { isToppingUp = false }
+            if isToppingUp {
+                isToppingUp = false
+                topUpNotified = false
+            }
             // If the user just enabled the limit, check if we need to disable charging now.
             let stopThreshold = min(100, limitTarget)
             if batteryLevel >= stopThreshold {
@@ -475,7 +555,10 @@ class MenuViewModel: ObservableObject {
     /// (never one the user chose in System Settings).
     private func applyNativeLimit() {
         if isChargeLimitEnabled {
-            if isToppingUp { isToppingUp = false }
+            if isToppingUp {
+                isToppingUp = false
+                topUpNotified = false
+            }
             let percent = Int(limitTarget)
             PrivilegedHelperManager.shared.setNativeChargeLimit(percent) { [weak self] ok, error in
                 if ok {

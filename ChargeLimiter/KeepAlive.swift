@@ -231,8 +231,11 @@ final class KeepAliveManager: ObservableObject {
     private func checkExpiration() {
         guard let endDate else { return }
         if Date() >= endDate {
+            let expiredMode = mode
+            let expiredDuration = activeDuration
             keepAliveLog.info("Keep Alive duration elapsed")
             disable()
+            NotificationManager.shared.notifyKeepAliveExpired(mode: expiredMode, duration: expiredDuration)
         } else {
             updateRemainingLabel()
         }

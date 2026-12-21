@@ -31,6 +31,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // Start Sparkle now, so scheduled update checks run without the menu being opened.
         _ = AppUpdater.shared
         StatusItemRightClickMonitor.shared.start()
+        NotificationManager.shared.start()
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
