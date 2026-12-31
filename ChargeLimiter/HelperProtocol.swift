@@ -11,5 +11,8 @@ protocol HelperProtocol {
     func setEnergyMode(
         _ key: NSString, value: NSNumber, onBattery: NSNumber,
         withReply reply: @escaping (NSNumber, NSString?) -> Void)
+    /// System-wide sleep disable, including lid-close sleep (`pmset -a disablesleep 0|1`).
+    func setSleepDisabled(
+        _ disabled: NSNumber, withReply reply: @escaping (NSNumber, NSString?) -> Void)
 }
 

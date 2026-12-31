@@ -64,6 +64,16 @@ class PrivilegedHelperManager {
         }
     }
 
+    func setSleepDisabled(_ disabled: Bool, completion: @escaping (Bool, String?) -> Void) {
+        guard let proxy = helperProxy(onError: { completion(false, $0) }) else {
+            completion(false, "No connection to the helper")
+            return
+        }
+        proxy.setSleepDisabled(NSNumber(value: disabled)) { success, error in
+            DispatchQueue.main.async { completion(success.boolValue, error as String?) }
+        }
+    }
+
     private func helperProxy(onError: @escaping (String) -> Void) -> HelperProtocol? {
         if connection == nil {
             let conn = NSXPCConnection(machServiceName: helperLabel, options: .privileged)

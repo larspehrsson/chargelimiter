@@ -96,6 +96,20 @@ struct MenuView: View {
             }
             .padding(.horizontal)
 
+            Toggle(
+                isOn: Binding(
+                    get: { keepAlive.isPreventingLidSleep },
+                    set: { enabled in keepAlive.setPreventLidSleep(enabled) }
+                )
+            ) {
+                Label {
+                    Text("Prevent Lid Sleep")
+                } icon: {
+                    Image(nsImage: Self.lidSleepMenuIcon)
+                }
+            }
+            .padding(.horizontal)
+
             Divider()
 
             if let energy = viewModel.energyModes {
@@ -224,6 +238,19 @@ struct MenuView: View {
             notifications.refreshAuthorizationStatus()
         }
     }
+
+    private static let lidSleepMenuIcon: NSImage = {
+        let content = Image(systemName: "bolt.fill")
+            .symbolRenderingMode(.monochrome)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(Color(nsColor: .systemRed))
+            .frame(width: 16, height: 16)
+        let renderer = ImageRenderer(content: content)
+        renderer.scale = NSScreen.main?.backingScaleFactor ?? 2
+        let image = renderer.nsImage ?? NSImage(size: NSSize(width: 16, height: 16))
+        image.isTemplate = false
+        return image
+    }()
 
     private func keepAliveTitle(for item: KeepAliveMode) -> String {
         if keepAlive.mode == item, let remaining = keepAlive.remainingLabel {
@@ -412,13 +439,16 @@ class MenuViewModel: ObservableObject {
         let wasLaunchingAtLogin = LaunchAtLoginManager.isEnabled()
         try? LaunchAtLoginManager.setEnabled(false)
 
-        // macOS 27+: the limit lives in macOS and would outlast the app, so remove it first.
-        if NativeChargeLimit.isActive && NativeChargeLimit.limitWasSetByApp {
-            NativeChargeLimit.disable { _ in
+        // Restore any active Prevent Lid Sleep setting while the helper is still installed.
+        KeepAliveManager.shared.restoreForTermination {
+            // macOS 27+: the limit lives in macOS and would outlast the app, so remove it first.
+            if NativeChargeLimit.isActive && NativeChargeLimit.limitWasSetByApp {
+                NativeChargeLimit.disable { _ in
+                    self.uninstallKeepingLoginItem(wasLaunchingAtLogin, completion: completion)
+                }
+            } else {
                 self.uninstallKeepingLoginItem(wasLaunchingAtLogin, completion: completion)
             }
-        } else {
-            uninstallKeepingLoginItem(wasLaunchingAtLogin, completion: completion)
         }
     }
 

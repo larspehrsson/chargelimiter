@@ -47,6 +47,9 @@ protocol HelperProtocol {
     func setEnergyMode(
         _ key: NSString, value: NSNumber, onBattery: NSNumber,
         withReply reply: @escaping (NSNumber, NSString?) -> Void)
+    /// System-wide sleep disable, including lid-close sleep (`pmset -a disablesleep 0|1`).
+    func setSleepDisabled(
+        _ disabled: NSNumber, withReply reply: @escaping (NSNumber, NSString?) -> Void)
 }
 
 // --- macOS 27+: macOS's own charge limit ---
@@ -101,7 +104,31 @@ private func applyEnergyMode(key: String, value: Int, onBattery: Bool) -> String
     return nil
 }
 
+// --- Prevent Lid Sleep (SleepDisabled) ---
+// Disables all system sleep, including closing the lid (`pmset -a disablesleep 0|1`).
+private func applySleepDisabled(_ disabled: Bool) -> String? {
+    let arguments = ["-a", "disablesleep", disabled ? "1" : "0"]
+    let result = run("/usr/bin/pmset", arguments)
+    if result.status != 0 {
+        return "pmset \(arguments.joined(separator: " ")) failed (\(result.status)): \(result.output)"
+    }
+    return nil
+}
+
 final class Helper: NSObject, HelperProtocol {
+    func setSleepDisabled(
+        _ disabled: NSNumber, withReply reply: @escaping (NSNumber, NSString?) -> Void
+    ) {
+        let flag = disabled.boolValue
+        logger.info("Setting disablesleep to \(flag ? 1 : 0)")
+        if let error = applySleepDisabled(flag) {
+            logger.error("Setting disablesleep failed: \(error, privacy: .public)")
+            reply(0, error as NSString)
+        } else {
+            reply(1, nil)
+        }
+    }
+
     func setEnergyMode(
         _ key: NSString, value: NSNumber, onBattery: NSNumber,
         withReply reply: @escaping (NSNumber, NSString?) -> Void

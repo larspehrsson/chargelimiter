@@ -107,19 +107,34 @@ enum KeepAliveDuration: Equatable, Identifiable {
     }
 }
 
-/// Manages IOKit idle-sleep and display-sleep assertions, either indefinitely or for a preset
-/// duration. Assertions live in user space and are automatically reclaimed by macOS if the app
-/// exits unexpectedly.
+/// Manages IOKit idle-sleep and display-sleep assertions (either indefinitely or for a preset
+/// duration), as well as the independent `Prevent Lid Sleep` (`pmset -a disablesleep`) toggle.
+/// User-space assertions are reclaimed automatically by macOS. `SleepDisabled` outlives the app, so
+/// if the app turned it on, it's turned off again on quit, or on the next launch after a crash.
+/// If something else turned it on, it's shown in the menu but left alone on quit.
 final class KeepAliveManager: ObservableObject {
     static let shared = KeepAliveManager()
 
     private static let lastModeKey = "ChargeLimiter.keepAlive.lastMode"
+    private static let managingSleepDisabledKey = "ChargeLimiter.keepAlive.managingSleepDisabled"
 
     @Published private(set) var mode: KeepAliveMode?
     @Published private(set) var activeDuration: KeepAliveDuration?
     @Published private(set) var remainingLabel: String?
+    /// Independent of `mode` so the user can combine e.g. `Keep Screen On` with `Prevent Lid Sleep`.
+    @Published private(set) var isPreventingLidSleep = false
 
     var isEnabled: Bool { mode != nil }
+
+    /// True when `SleepDisabled` needs to be turned off via the privileged helper before quitting.
+    var needsSleepRestoreOnQuit: Bool { isManagingSleepDisabled }
+
+    /// True from when the app asks for `SleepDisabled` to change until it's confirmed to be off:
+    /// while set, the app has to turn it off before it's done. Persisted, to survive a crash.
+    private var isManagingSleepDisabled: Bool {
+        get { UserDefaults.standard.bool(forKey: Self.managingSleepDisabledKey) }
+        set { UserDefaults.standard.set(newValue, forKey: Self.managingSleepDisabledKey) }
+    }
 
     private var lastUsedMode: KeepAliveMode {
         get {
@@ -135,6 +150,9 @@ final class KeepAliveManager: ObservableObject {
 
     private var displayAssertionID: IOPMAssertionID?
     private var systemAssertionID: IOPMAssertionID?
+    private var sleepDisableRequestID = 0
+    /// What the app last asked the helper for. The live flag lags behind it.
+    private var lastRequestedSleepDisabled: Bool?
     private var endDate: Date?
     private var expirationTimer: Timer?
     private var countdownTimer: Timer?
@@ -151,6 +169,30 @@ final class KeepAliveManager: ObservableObject {
                 self?.checkExpiration()
             }
         }
+
+        if isManagingSleepDisabled {
+            // A previous session turned SleepDisabled on and exited unexpectedly.
+            keepAliveLog.info("Restoring SleepDisabled to 0 after previous session")
+            requestSleepDisabled(false)
+        } else if Self.isSystemSleepDisabled() {
+            // Already on at startup (e.g. via `sudo pmset -a disablesleep 1`): reflect it in the
+            // menu and menu bar icon, but leave it on when quitting.
+            isPreventingLidSleep = true
+            keepAliveLog.info("Detected SleepDisabled = 1 on startup; showing Prevent Lid Sleep as active")
+        }
+    }
+
+    /// Reads the current system-wide `SleepDisabled` flag from IOKit (`IOPMrootDomain`).
+    static func isSystemSleepDisabled() -> Bool {
+        let service = IOServiceGetMatchingService(
+            kIOMainPortDefault, IOServiceMatching("IOPMrootDomain")
+        )
+        guard service != IO_OBJECT_NULL else { return false }
+        defer { IOObjectRelease(service) }
+        let prop = IORegistryEntryCreateCFProperty(
+            service, "SleepDisabled" as CFString, kCFAllocatorDefault, 0
+        )?.takeRetainedValue()
+        return (prop as? Bool) ?? ((prop as? NSNumber)?.boolValue ?? false)
     }
 
     /// Toggles `targetMode` on (indefinitely, or keeping any running timer when switching modes)
@@ -225,6 +267,88 @@ final class KeepAliveManager: ObservableObject {
         if mode != nil {
             mode = nil
             keepAliveLog.info("Keep Alive disabled")
+        }
+    }
+
+    // MARK: Prevent Lid Sleep (independent of KeepAliveMode)
+
+    func togglePreventLidSleep() {
+        setPreventLidSleep(!isPreventingLidSleep)
+    }
+
+    func setPreventLidSleep(_ enabled: Bool) {
+        guard enabled != isPreventingLidSleep else { return }
+        isPreventingLidSleep = enabled
+        keepAliveLog.info("Prevent Lid Sleep \(enabled ? "enabled" : "disabled", privacy: .public)")
+
+        if enabled {
+            // Something else already turned the flag on: nothing to change, now or on quit. The live
+            // flag only tells us that if the app isn't turning it off, or hasn't just done so.
+            if !isManagingSleepDisabled, lastRequestedSleepDisabled != false,
+                Self.isSystemSleepDisabled()
+            {
+                return
+            }
+            requestSleepDisabled(true) { failure in
+                guard let failure else { return }
+                Alerts.inform("Couldn't Prevent Lid Sleep", failure)
+            }
+        } else {
+            requestSleepDisabled(false) { failure in
+                guard let failure else { return }
+                Alerts.inform(
+                    "Couldn't Restore Sleep Setting",
+                    "\(failure)\n\nSleep is still disabled. To enable it in Terminal: sudo pmset -a disablesleep 0"
+                )
+            }
+        }
+    }
+
+    /// Releases Keep Alive assertions and, if the app turned `SleepDisabled` on, turns it off
+    /// again. Used when ChargeLimiter quits or uninstalls.
+    func restoreForTermination(completion: (() -> Void)? = nil) {
+        disable()
+        guard isManagingSleepDisabled else {
+            completion?()
+            return
+        }
+        isPreventingLidSleep = false
+        requestSleepDisabled(false) { _ in completion?() }
+    }
+
+    /// Asks the helper to set `SleepDisabled`. Always sends the request instead of comparing with
+    /// the live flag first, which an earlier request may be about to change; the helper handles
+    /// them in order, so the last one wins. Calls back with a message if it failed, and with nil
+    /// if it succeeded or a newer request replaced it.
+    private func requestSleepDisabled(
+        _ disabled: Bool, completion: ((_ failure: String?) -> Void)? = nil
+    ) {
+        isManagingSleepDisabled = true
+        lastRequestedSleepDisabled = disabled
+        sleepDisableRequestID += 1
+        let requestID = sleepDisableRequestID
+
+        PrivilegedHelperManager.shared.setSleepDisabled(disabled) { [weak self] ok, error in
+            guard let self, requestID == self.sleepDisableRequestID else {
+                completion?(nil)
+                return
+            }
+            if ok || Self.isSystemSleepDisabled() == disabled {
+                if !disabled { self.isManagingSleepDisabled = false }
+                keepAliveLog.info("Set SleepDisabled to \(disabled ? 1 : 0)")
+                completion?(nil)
+                return
+            }
+
+            keepAliveLog.error(
+                "Failed to set SleepDisabled to \(disabled ? 1 : 0): \(error ?? "unknown", privacy: .public)"
+            )
+            // The flag still has its old value. If it couldn't be turned off, the app stays
+            // responsible for it and tries again on quit and on the next launch.
+            self.lastRequestedSleepDisabled = nil
+            if disabled { self.isManagingSleepDisabled = false }
+            self.isPreventingLidSleep = !disabled
+            completion?(error ?? "The privileged helper didn't respond.")
         }
     }
 

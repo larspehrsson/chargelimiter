@@ -22,6 +22,7 @@ enum MenuBarRightClickAction: String, CaseIterable, Identifiable {
     case openMenu
     case togglePreventSleep
     case toggleKeepScreenOn
+    case togglePreventLidSleep
 
     var id: String { rawValue }
 
@@ -30,6 +31,7 @@ enum MenuBarRightClickAction: String, CaseIterable, Identifiable {
         case .openMenu: "Open Menu"
         case .togglePreventSleep: "Toggle Prevent Sleep"
         case .toggleKeepScreenOn: "Toggle Keep Screen On"
+        case .togglePreventLidSleep: "Toggle Prevent Lid Sleep"
         }
     }
 }
@@ -103,6 +105,8 @@ final class StatusItemRightClickMonitor {
             KeepAliveManager.shared.toggleMode(.preventSleep)
         case .toggleKeepScreenOn:
             KeepAliveManager.shared.toggleMode(.keepScreenOn)
+        case .togglePreventLidSleep:
+            KeepAliveManager.shared.togglePreventLidSleep()
         }
     }
 }
@@ -120,10 +124,15 @@ struct LabelView: View {
     var body: some View {
         let showBattery = showIcon || !showPercentage
         let showKeepAlive = keepAlive.isEnabled
+        let showLidAwake = keepAlive.isPreventingLidSleep
         HStack(spacing: 4) {
-            // The menu can't hide both battery and percentage, and Keep Alive adds its icon when enabled.
-            if showBattery || showKeepAlive {
-                Image(nsImage: makeStatusNSImage(showBattery: showBattery, showKeepAlive: showKeepAlive))
+            // The menu can't hide both battery and percentage; active sleep overrides add their icons.
+            if showBattery || showKeepAlive || showLidAwake {
+                Image(nsImage: makeStatusNSImage(
+                    showBattery: showBattery,
+                    showKeepAlive: showKeepAlive,
+                    showLidAwake: showLidAwake
+                ))
             }
             if showPercentage {
                 Text(String(format: "%.0f%%", viewModel.batteryLevel))
@@ -151,12 +160,20 @@ struct LabelView: View {
     }
 
     // Render a single NSImage with an explicit tint, so the menu bar uses our colors.
-    private func makeStatusNSImage(showBattery: Bool, showKeepAlive: Bool) -> NSImage {
-        // Grey when limiter disabled, white when enabled; Keep Alive icon is always white when shown.
+    private func makeStatusNSImage(showBattery: Bool, showKeepAlive: Bool, showLidAwake: Bool) -> NSImage {
+        // Grey when limiter disabled, white when enabled; Keep Alive icon is white, and Prevent Lid
+        // Sleep adds a red lightning bolt to warn that power is consumed continuously.
         let batteryTint = Color(nsColor: viewModel.isChargeLimitEnabled ? .white : .systemGray)
         let keepAliveTint = Color(nsColor: .white)
 
         let icon = HStack(spacing: 4) {
+            if showLidAwake {
+                Image(systemName: "bolt.fill")
+                    .symbolRenderingMode(.monochrome)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color(nsColor: .systemRed))
+                    .frame(minWidth: 13, minHeight: 18)
+            }
             if showKeepAlive {
                 Image(systemName: keepAliveIcon.symbolName)
                     .symbolRenderingMode(.monochrome)

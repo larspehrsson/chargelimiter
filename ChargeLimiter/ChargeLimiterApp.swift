@@ -30,6 +30,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         lifecycleLog.info("Launched, version \(version, privacy: .public), pid \(ProcessInfo.processInfo.processIdentifier)")
         // Start Sparkle now, so scheduled update checks run without the menu being opened.
         _ = AppUpdater.shared
+        _ = KeepAliveManager.shared
         StatusItemRightClickMonitor.shared.start()
         NotificationManager.shared.start()
     }
@@ -38,12 +39,28 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // Also reached by the quit Apple event Sparkle sends after installing an update.
         let event = NSAppleEventManager.shared().currentAppleEvent
         lifecycleLog.info("Quit requested (Apple event: \(event != nil, privacy: .public))")
-        return .terminateNow
+        guard KeepAliveManager.shared.needsSleepRestoreOnQuit else {
+            KeepAliveManager.shared.restoreForTermination()
+            return .terminateNow
+        }
+        var replied = false
+        let finish = {
+            guard !replied else { return }
+            replied = true
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+            finish()
+        }
+        KeepAliveManager.shared.restoreForTermination {
+            finish()
+        }
+        return .terminateLater
     }
 
     func applicationWillTerminate(_ aNotification: Notification) {
         lifecycleLog.info("Terminating")
-        KeepAliveManager.shared.disable()
+        KeepAliveManager.shared.restoreForTermination {}
         // This is a crucial step.
         // Always re-enable charging when the app quits.
         print("Application is quitting. Re-enabling charging.")
