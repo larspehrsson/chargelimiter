@@ -32,6 +32,8 @@ pmset -g | grep SleepDisabled                                     # check after 
 - `state=off` turns it off however it was turned on.
 - A URL with a mistake in it is ignored.
 
+For Claude Code, there are ready-made hooks that turn it on while Claude is working and off when it finishes: see [Keep the Mac awake while Claude Code works](docs/claude-code/README.md).
+
 ## Requirements
 
 - An Apple Silicon Mac (arm64)

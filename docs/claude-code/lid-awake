@@ -1,0 +1,146 @@
+#!/bin/bash
+# Keeps this Mac awake with the lid closed while Claude Code is working, with ChargeLimiter's
+# Prevent Lid Sleep. See README.md in this folder.
+#
+#   lid-awake hook            run by Claude Code's hooks, with the event as JSON on stdin
+#   lid-awake on [minutes]    turn it on by hand (default 120), also after Claude has finished
+#   lid-awake off
+#   lid-awake status
+#
+# It only ever sets time limits, so ChargeLimiter turns it off by itself if a session crashes.
+# If you turned it on in ChargeLimiter's menu, it has no time limit and the hooks leave it alone.
+
+WORKING=120    # minutes: limit while Claude works, renewed as it goes
+BACKGROUND=30  # minutes: limit while Claude only waits for background tasks
+GRACE=5        # minutes: kept on after the last session finishes, so replies don't toggle it
+
+PATH="$PATH:/usr/bin:/bin:/usr/sbin:/sbin"
+DIR="$HOME/.cache/claude-lid-awake"
+SESSIONS="$DIR/sessions"  # a file per busy session: "working|background <time of last event>"
+
+# One at a time: sessions share the state. A hook never fails, as that could block a prompt.
+if [ -z "$LID_AWAKE_LOCKED" ]; then
+	mkdir -p "$SESSIONS"
+	LID_AWAKE_LOCKED=1 lockf -k -s -t 3 "$DIR/lock" "$0" "$@"
+	status=$?
+	[ "$1" = hook ] && exit 0
+	exit $status
+fi
+
+now=$(date +%s)
+number() { local n; n=$(cat "$DIR/$1" 2>/dev/null); [[ "$n" =~ ^[0-9]+$ ]] && echo "$n" || echo 0; }
+limit_end=$(number limit-end)  # when the limit this script asked for ends
+hold_end=$(number hold-end)    # when a limit asked for by hand ends: never cut short
+
+is_on() { pmset -g | grep -Eq 'SleepDisabled[[:space:]]+1'; }
+is_ours() { [ "$limit_end" -gt "$now" ]; }
+app_running() { pgrep -xq ChargeLimiter; }
+url() { open -g "chargelimiter://prevent-lid-sleep?$1"; }
+
+# Turns it on, or changes the limit, to end in $1 minutes or at the end of the hold if that's later.
+limit() {
+	local end=$((now + $1 * 60)) minutes
+	[ "$hold_end" -gt "$end" ] && end=$hold_end
+	minutes=$(((end - now + 59) / 60))
+	url "state=on&minutes=$minutes" && limit_end=$end && echo "$end" >"$DIR/limit-end"
+}
+
+start() {
+	echo "working $now" >"$session"
+	app_running || return           # you quit it: don't start it again
+	is_on && ! is_ours && return    # turned on some other way: not ours to limit
+	limit $WORKING
+}
+
+# Claude is still going: renew the limit once a quarter of it is used up.
+renew() {
+	local state target=$WORKING
+	if [ ! -f "$session" ]; then
+		# Woken up without a prompt, for example by a finished background task.
+		[ "$agent" = - ] && start
+		return
+	fi
+	read -r state _ <"$session"
+	[ "$agent" = - ] && state=working
+	echo "$state $now" >"$session"
+	[ "$state" = background ] && target=$BACKGROUND
+	# If it's off by now, you turned it off: leave it off until the next prompt.
+	is_ours && [ $((limit_end - now)) -lt $((target * 45)) ] && app_running && is_on && limit $target
+}
+
+finish() {
+	local file state seen target=$GRACE
+	if [ "$background" -gt 0 ]; then echo "background $now" >"$session"; else rm -f "$session"; fi
+	for file in "$SESSIONS"/*; do
+		[ -f "$file" ] || continue
+		read -r state seen <"$file"
+		# Skip sessions that crashed or never woke up again: their own limit has passed.
+		if [ "$state" = working ] && [ $((now - seen)) -lt $((WORKING * 60)) ]; then
+			return
+		elif [ "$state" = background ] && [ $((now - seen)) -lt $((BACKGROUND * 60)) ]; then
+			target=$BACKGROUND
+		else
+			rm -f "$file"
+		fi
+	done
+	is_ours && [ $((limit_end - now)) -gt $((target * 60)) ] && app_running || return
+	# Only just asked for: give ChargeLimiter a moment to turn it on.
+	[ $((limit_end - now)) -gt $((WORKING * 60 - 3)) ] && sleep 1
+	is_on && limit $target
+}
+
+hook() {
+	local event id
+	read -r event id agent background < <(jq -r '[.hook_event_name, .session_id, .agent_id // "-",
+		(.background_tasks // [] | length)] | map(tostring) | join(" ")')
+	[[ "$id" =~ ^[A-Za-z0-9_-]+$ ]] || return
+	session="$SESSIONS/$id"
+	case "$event" in
+	UserPromptSubmit) start ;;
+	PostToolUse) renew ;;
+	Stop | StopFailure | Interrupt) finish ;;
+	SessionEnd) background=0 && finish ;;
+	esac
+}
+
+wait_until() { for _ in {1..25}; do "$@" && return; sleep 0.2; done; return 1; }
+is_off() { ! is_on; }
+
+status() {
+	if ! is_on; then
+		echo "Off"
+	elif is_ours; then
+		echo "On until $(date -r "$limit_end" +%H:%M)$(ls "$SESSIONS" | grep -q . && echo ', or longer while Claude is working')"
+	else
+		echo "On, turned on in ChargeLimiter's menu or by something else"
+	fi
+}
+
+case "$1" in
+hook) hook >/dev/null 2>&1 ;;
+on)
+	minutes=${2:-120}
+	if ! [[ "$minutes" =~ ^[1-9][0-9]{0,3}$ ]] || [ "$minutes" -gt 1440 ]; then
+		echo "Minutes must be 1 to 1440" >&2
+		exit 1
+	fi
+	if is_on && ! is_ours; then status; exit; fi
+	hold_end=$((now + minutes * 60))
+	echo "$hold_end" >"$DIR/hold-end"
+	if is_ours; then limit $(((limit_end - now) / 60)); else limit 0; fi
+	wait_until is_on || { echo "It didn't turn on. Is ChargeLimiter 1.0.19 or later installed?" >&2; exit 1; }
+	echo "On for at least $minutes minutes, until $(date -r "$hold_end" +%H:%M)"
+	;;
+off)
+	rm -f "$DIR/hold-end" "$DIR/limit-end"
+	is_on || { status; exit; }
+	url "state=off"
+	wait_until is_off || { echo "It didn't turn off." >&2; exit 1; }
+	status
+	;;
+status) status ;;
+*)
+	echo "Usage: lid-awake on [minutes] | off | status" >&2
+	exit 1
+	;;
+esac
