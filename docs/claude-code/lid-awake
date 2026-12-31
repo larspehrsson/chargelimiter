@@ -35,6 +35,7 @@ hold_end=$(number hold-end)    # when a limit asked for by hand ends: never cut 
 is_on() { pmset -g | grep -Eq 'SleepDisabled[[:space:]]+1'; }
 is_ours() { [ "$limit_end" -gt "$now" ]; }
 app_running() { pgrep -xq ChargeLimiter; }
+clock() { /bin/date -r "$1" +%H:%M; }  # not GNU date, where -r is something else
 url() { open -g "chargelimiter://prevent-lid-sleep?$1"; }
 
 # Turns it on, or changes the limit, to end in $1 minutes or at the end of the hold if that's later.
@@ -110,7 +111,7 @@ status() {
 	if ! is_on; then
 		echo "Off"
 	elif is_ours; then
-		echo "On until $(date -r "$limit_end" +%H:%M)$(ls "$SESSIONS" | grep -q . && echo ', or longer while Claude is working')"
+		echo "On until $(clock "$limit_end")$(ls "$SESSIONS" | grep -q . && echo ', or longer while Claude is working')"
 	else
 		echo "On, turned on in ChargeLimiter's menu or by something else"
 	fi
@@ -129,7 +130,7 @@ on)
 	echo "$hold_end" >"$DIR/hold-end"
 	if is_ours; then limit $(((limit_end - now) / 60)); else limit 0; fi
 	wait_until is_on || { echo "It didn't turn on. Is ChargeLimiter 1.0.19 or later installed?" >&2; exit 1; }
-	echo "On for at least $minutes minutes, until $(date -r "$hold_end" +%H:%M)"
+	echo "On for at least $minutes minutes, until $(clock "$hold_end")"
 	;;
 off)
 	rm -f "$DIR/hold-end" "$DIR/limit-end"
