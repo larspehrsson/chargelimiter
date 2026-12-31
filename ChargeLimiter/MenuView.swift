@@ -103,7 +103,11 @@ struct MenuView: View {
                 )
             ) {
                 Label {
-                    Text("Prevent Lid Sleep")
+                    if let remaining = keepAlive.lidSleepRemainingLabel {
+                        Text("Prevent Lid Sleep (\(remaining))")
+                    } else {
+                        Text("Prevent Lid Sleep")
+                    }
                 } icon: {
                     Image(nsImage: Self.lidSleepMenuIcon)
                 }

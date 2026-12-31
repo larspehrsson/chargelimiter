@@ -12,5 +12,17 @@
 	<string>XEYKqPX6ZTWF4LKVPYprhs6/facu96TGKuvYwpMmTdA=</string>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
+	<!-- chargelimiter:// commands for scripts and AI agents, see URLCommand.swift. -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>au.pehrsson.ChargeLimiter</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>chargelimiter</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

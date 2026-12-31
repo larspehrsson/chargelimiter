@@ -16,6 +16,22 @@ A macOS menu bar app that stops your MacBook's battery charging at a level you c
 - **Launch at Login:** start ChargeLimiter when you log in, so the limit is always applied. It's a login item, listed under System Settings › General › Login Items.
 - **Automatic updates:** checks daily for a new version and offers to install it, or check now with **About ChargeLimiter › Check for Updates…**. Installing an update asks for an administrator password, because it also updates the helper.
 
+## Scripts and AI agents
+
+Anything that can run a shell command, such as an AI agent working on a long task, can turn **Prevent Lid Sleep** on and off by opening a URL. It doesn't need an administrator password, and it starts ChargeLimiter if it isn't running.
+
+```shell
+open -g "chargelimiter://prevent-lid-sleep?state=on"              # on for 2 hours
+open -g "chargelimiter://prevent-lid-sleep?state=on&minutes=30"   # on for 30 minutes (1 to 1440)
+open -g "chargelimiter://prevent-lid-sleep?state=off"
+pmset -g | grep SleepDisabled                                     # check after a few seconds: 1 is on, 0 is off
+```
+
+- Turning it on this way always has a time limit, and shows a notification. Opening the URL again restarts the time limit.
+- If you've already turned it on in the menu, `state=on` changes nothing, so it stays on without a time limit.
+- `state=off` turns it off however it was turned on.
+- A URL with a mistake in it is ignored.
+
 ## Requirements
 
 - An Apple Silicon Mac (arm64)

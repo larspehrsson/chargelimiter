@@ -35,6 +35,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationManager.shared.start()
     }
 
+    /// `chargelimiter://` URLs, also when opening one is what launched the app.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls { URLCommand.handle(url) }
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         // Also reached by the quit Apple event Sparkle sends after installing an update.
         let event = NSAppleEventManager.shared().currentAppleEvent

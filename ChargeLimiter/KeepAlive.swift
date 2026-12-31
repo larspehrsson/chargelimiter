@@ -122,7 +122,11 @@ final class KeepAliveManager: ObservableObject {
     @Published private(set) var activeDuration: KeepAliveDuration?
     @Published private(set) var remainingLabel: String?
     /// Independent of `mode` so the user can combine e.g. `Keep Screen On` with `Prevent Lid Sleep`.
-    @Published private(set) var isPreventingLidSleep = false
+    @Published private(set) var isPreventingLidSleep = false {
+        didSet { if !isPreventingLidSleep { clearLidSleepLimit() } }
+    }
+    /// Only set while Prevent Lid Sleep has a time limit (see `preventLidSleep(forMinutes:)`).
+    @Published private(set) var lidSleepRemainingLabel: String?
 
     var isEnabled: Bool { mode != nil }
 
@@ -153,6 +157,9 @@ final class KeepAliveManager: ObservableObject {
     private var sleepDisableRequestID = 0
     /// What the app last asked the helper for. The live flag lags behind it.
     private var lastRequestedSleepDisabled: Bool?
+    private var lidSleepEndDate: Date?
+    private var lidSleepTimers: [Timer] = []
+    private var lidSleepActivity: NSObjectProtocol?
     private var endDate: Date?
     private var expirationTimer: Timer?
     private var countdownTimer: Timer?
@@ -167,6 +174,7 @@ final class KeepAliveManager: ObservableObject {
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.checkExpiration()
+                self?.checkLidSleepLimit()
             }
         }
 
@@ -276,7 +284,71 @@ final class KeepAliveManager: ObservableObject {
         setPreventLidSleep(!isPreventingLidSleep)
     }
 
-    func setPreventLidSleep(_ enabled: Bool) {
+    /// Turns Prevent Lid Sleep on, and off again after `minutes`. For requests from other apps,
+    /// which might never turn it off. A new request replaces the previous one's time limit.
+    func preventLidSleep(forMinutes minutes: Int) {
+        if isPreventingLidSleep {
+            // Without a limit it was turned on in the menu or outside the app: don't cut that short.
+            guard lidSleepEndDate != nil else {
+                keepAliveLog.info("Prevent Lid Sleep is already on without a time limit; leaving it")
+                return
+            }
+            startLidSleepLimit(minutes: minutes)
+            return
+        }
+
+        setPreventLidSleep(true) { [weak self] in
+            guard let self, let endDate = self.lidSleepEndDate else { return }
+            NotificationManager.shared.notifyLidSleepPrevented(until: endDate)
+        }
+        startLidSleepLimit(minutes: minutes)
+    }
+
+    private func startLidSleepLimit(minutes: Int) {
+        clearLidSleepLimit()
+        let interval = TimeInterval(minutes * 60)
+        lidSleepEndDate = Date().addingTimeInterval(interval)
+        // Keep App Nap from delaying the timers while this menu bar app has no windows.
+        lidSleepActivity = ProcessInfo.processInfo.beginActivity(
+            options: .userInitiatedAllowingIdleSystemSleep,
+            reason: "ChargeLimiter Prevent Lid Sleep countdown"
+        )
+        lidSleepTimers = [(interval, false), (30, true)].map { interval, repeats in
+            Timer.scheduledTimer(withTimeInterval: interval, repeats: repeats) { [weak self] _ in
+                MainActor.assumeIsolated { self?.checkLidSleepLimit() }
+            }
+        }
+        checkLidSleepLimit()
+        keepAliveLog.info("Prevent Lid Sleep limited to \(minutes, privacy: .public) minutes")
+    }
+
+    private func checkLidSleepLimit() {
+        guard let endDate = lidSleepEndDate else { return }
+        guard Date() >= endDate else {
+            let label = Self.remainingLabel(until: endDate)
+            if lidSleepRemainingLabel != label { lidSleepRemainingLabel = label }
+            return
+        }
+        keepAliveLog.info("Prevent Lid Sleep time limit reached")
+        setPreventLidSleep(false) { [weak self] in
+            guard self?.isPreventingLidSleep == false else { return }
+            NotificationManager.shared.notifyLidSleepLimitReached()
+        }
+    }
+
+    private func clearLidSleepLimit() {
+        lidSleepTimers.forEach { $0.invalidate() }
+        lidSleepTimers = []
+        lidSleepEndDate = nil
+        if lidSleepRemainingLabel != nil { lidSleepRemainingLabel = nil }
+        if let lidSleepActivity {
+            ProcessInfo.processInfo.endActivity(lidSleepActivity)
+            self.lidSleepActivity = nil
+        }
+    }
+
+    /// `onSuccess` is also called if a newer request replaced this one: check the current state.
+    func setPreventLidSleep(_ enabled: Bool, onSuccess: (() -> Void)? = nil) {
         guard enabled != isPreventingLidSleep else { return }
         isPreventingLidSleep = enabled
         keepAliveLog.info("Prevent Lid Sleep \(enabled ? "enabled" : "disabled", privacy: .public)")
@@ -287,15 +359,22 @@ final class KeepAliveManager: ObservableObject {
             if !isManagingSleepDisabled, lastRequestedSleepDisabled != false,
                 Self.isSystemSleepDisabled()
             {
+                DispatchQueue.main.async { onSuccess?() }
                 return
             }
             requestSleepDisabled(true) { failure in
-                guard let failure else { return }
+                guard let failure else {
+                    onSuccess?()
+                    return
+                }
                 Alerts.inform("Couldn't Prevent Lid Sleep", failure)
             }
         } else {
             requestSleepDisabled(false) { failure in
-                guard let failure else { return }
+                guard let failure else {
+                    onSuccess?()
+                    return
+                }
                 Alerts.inform(
                     "Couldn't Restore Sleep Setting",
                     "\(failure)\n\nSleep is still disabled. To enable it in Terminal: sudo pmset -a disablesleep 0"
@@ -366,28 +445,24 @@ final class KeepAliveManager: ObservableObject {
     }
 
     private func updateRemainingLabel() {
-        guard let endDate else {
-            remainingLabel = nil
-            return
+        let formatted = endDate.flatMap { Self.remainingLabel(until: $0) }
+        if remainingLabel != formatted {
+            remainingLabel = formatted
         }
+    }
+
+    private static func remainingLabel(until endDate: Date) -> String? {
         let remaining = endDate.timeIntervalSinceNow
-        guard remaining > 0 else {
-            remainingLabel = nil
-            return
-        }
+        guard remaining > 0 else { return nil }
         let totalMinutes = max(1, Int(ceil(remaining / 60.0)))
         let hours = totalMinutes / 60
         let minutes = totalMinutes % 60
-        let formatted: String
         if hours > 0 && minutes > 0 {
-            formatted = "\(hours)h \(minutes)m left"
+            return "\(hours)h \(minutes)m left"
         } else if hours > 0 {
-            formatted = "\(hours)h left"
+            return "\(hours)h left"
         } else {
-            formatted = "\(minutes)m left"
-        }
-        if remainingLabel != formatted {
-            remainingLabel = formatted
+            return "\(minutes)m left"
         }
     }
 

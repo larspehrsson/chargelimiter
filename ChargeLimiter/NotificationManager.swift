@@ -139,6 +139,25 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
         )
     }
 
+    /// Sent whatever the notification settings are: another app did this, not the user.
+    func notifyLidSleepPrevented(until endDate: Date) {
+        let time = endDate.formatted(date: .omitted, time: .shortened)
+        post(
+            identifier: "lid-sleep-prevented",
+            title: "Prevent Lid Sleep Is On",
+            body: "Another app or script turned it on. Your Mac stays awake with the lid closed until \(time)."
+        )
+    }
+
+    func notifyLidSleepLimitReached() {
+        guard NotificationSettings.keepAliveExpired else { return }
+        post(
+            identifier: "lid-sleep-limit-reached",
+            title: "Prevent Lid Sleep Ended",
+            body: "The time limit was reached. Normal sleep settings resumed."
+        )
+    }
+
     func sendTestNotification() {
         guard isBundledApp else {
             Alerts.inform("Notifications Unavailable", "Notifications require running ChargeLimiter as an app bundle.")
