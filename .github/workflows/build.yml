@@ -19,7 +19,7 @@ on:
 
 # major.minor of the builds from main (the patch is the run number).
 env:
-  BASE_VERSION: "1.1"
+  BASE_VERSION: "1.2"
 
 # One run at a time per ref, so the "latest" release never mixes two builds' files.
 concurrency:
