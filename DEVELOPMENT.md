@@ -39,7 +39,7 @@ The app is notarized and stapled before it is packaged. If the pkgs are signed, 
 
 `.github/workflows/build.yml` builds, signs and notarizes the installer on every push:
 
-- **Push to `main`:** the pkgs replace those on the [`latest`](https://github.com/larspehrsson/chargelimiter/releases/tag/latest) release (version `1.0.<run number>`).
+- **Push to `main`:** the pkgs replace those on the [`latest`](https://github.com/larspehrsson/chargelimiter/releases/tag/latest) release (version `1.1.<run number>`).
 - **Push a tag `vX.Y.Z`:** creates a release `ChargeLimiter X.Y.Z` with the pkgs.
 - **Pull requests:** build only. The pkgs are kept as a workflow artifact.
 
