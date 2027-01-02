@@ -40,7 +40,7 @@ The app is notarized and stapled before it is packaged. If the pkgs are signed, 
 `.github/workflows/build.yml` builds, signs and notarizes the installer on every push:
 
 - **Push to `main`:** the pkgs replace those on the [`latest`](https://github.com/larspehrsson/chargelimiter/releases/tag/latest) release (version `1.1.<run number>`).
-- **Push a tag `vX.Y.Z`:** creates a release `ChargeLimiter X.Y.Z` with the pkgs.
+- **Push a tag `vX.Y.Z`:** creates a release `ChargeLimiter X.Y.Z` with the pkgs, then updates the [Homebrew cask](#homebrew) to it.
 - **Pull requests:** build only. The pkgs are kept as a workflow artifact.
 
 It uses these repository secrets:
@@ -57,8 +57,27 @@ It uses these repository secrets:
 | `APPLE_INSTALLER_CERTIFICATE_PASSWORD` | *Optional.* Password of that .p12 |
 | `APPLE_INSTALLER_IDENTITY` | *Optional.* e.g. `Developer ID Installer: LARS PEHRSSON (XX2RQ3WPAH)` |
 | `SPARKLE_PRIVATE_KEY` | Private EdDSA key the update pkg is signed with (see [Updates](#updates)) |
+| `TAP_DEPLOY_KEY` | Private SSH key that can write to the Homebrew tap (see [Homebrew](#homebrew)) |
 
 Without the installer secrets, the pkgs are unsigned, but the app inside them is still notarized. Without any Apple secrets, the app is signed ad-hoc and not notarized.
+
+### Homebrew
+
+The cask is `Casks/chargelimiter.rb` in [homebrew-tap](https://github.com/larspehrsson/homebrew-tap). It installs the tagged releases, because the pkgs on `latest` are replaced by every build. To release a new version to Homebrew:
+
+1. Push `main`. If the major or minor version changes, set `BASE_VERSION` in `build.yml` first, so later builds from `main` aren't numbered below the release.
+2. Push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`. Push it after `main`, so its build number is the higher one and Sparkle doesn't offer the `main` build as an update to it.
+
+`update-tap.yml` then sets the cask's `version` and `sha256`. It ignores tags that aren't plain versions (such as `v1.2.0-beta`) and never goes back to an older version. To run it again for a release: `gh workflow run update-tap.yml -f tag=vX.Y.Z`.
+
+It pushes with a deploy key that can write to the tap only. To replace the key, delete the old one in the tap's **Settings › Deploy keys**, then:
+
+```shell
+ssh-keygen -t ed25519 -N "" -C "chargelimiter CI" -f tap-key
+gh repo deploy-key add tap-key.pub -R larspehrsson/homebrew-tap --allow-write --title "chargelimiter CI"
+gh secret set TAP_DEPLOY_KEY -R larspehrsson/chargelimiter < tap-key
+rm tap-key tap-key.pub
+```
 
 ### Updates
 
