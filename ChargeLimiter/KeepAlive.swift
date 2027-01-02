@@ -125,8 +125,16 @@ final class KeepAliveManager: ObservableObject {
     @Published private(set) var isPreventingLidSleep = false {
         didSet { if !isPreventingLidSleep { clearLidSleepLimit() } }
     }
-    /// Only set while Prevent Lid Sleep has a time limit (see `preventLidSleep(forMinutes:)`).
+    /// Only set while Prevent Lid Sleep has a time limit, chosen in the menu or by another app.
     @Published private(set) var lidSleepRemainingLabel: String?
+
+    /// How long Prevent Lid Sleep was asked to stay on in the menu. Nil while it's off, and while
+    /// another app's time limit applies.
+    var lidSleepDuration: KeepAliveDuration? {
+        guard isPreventingLidSleep else { return nil }
+        guard let lidSleepEndDate else { return .indefinitely }
+        return lidSleepMenuLimit?.endDate == lidSleepEndDate ? lidSleepMenuLimit?.duration : nil
+    }
 
     var isEnabled: Bool { mode != nil }
 
@@ -157,7 +165,9 @@ final class KeepAliveManager: ObservableObject {
     private var sleepDisableRequestID = 0
     /// What the app last asked the helper for. The live flag lags behind it.
     private var lastRequestedSleepDisabled: Bool?
-    private var lidSleepEndDate: Date?
+    @Published private var lidSleepEndDate: Date?
+    /// The time limit chosen in the menu. Requests from other apps never end it sooner.
+    private var lidSleepMenuLimit: (duration: KeepAliveDuration, endDate: Date)?
     private var lidSleepTimers: [Timer] = []
     private var lidSleepActivity: NSObjectProtocol?
     private var endDate: Date?
@@ -284,16 +294,35 @@ final class KeepAliveManager: ObservableObject {
         setPreventLidSleep(!isPreventingLidSleep)
     }
 
+    /// Turns Prevent Lid Sleep on for `duration`, or changes how long it stays on. Independent of
+    /// the Keep Alive timer, so neither ends the other.
+    func setLidSleepDuration(_ duration: KeepAliveDuration) {
+        setPreventLidSleep(true)
+        switch duration {
+        case .indefinitely:
+            clearLidSleepLimit()
+            keepAliveLog.info("Prevent Lid Sleep has no time limit")
+        case let .minutes(minutes):
+            let endDate = Self.endDate(afterMinutes: minutes)
+            startLidSleepLimit(until: endDate)
+            lidSleepMenuLimit = (duration, endDate)
+        }
+    }
+
     /// Turns Prevent Lid Sleep on, and off again after `minutes`. For requests from other apps,
-    /// which might never turn it off. A new request replaces the previous one's time limit.
+    /// which might never turn it off. A new request replaces the previous one's time limit, but
+    /// doesn't cut short what was chosen in the menu.
     func preventLidSleep(forMinutes minutes: Int) {
+        let endDate = Self.endDate(afterMinutes: minutes)
         if isPreventingLidSleep {
-            // Without a limit it was turned on in the menu or outside the app: don't cut that short.
+            // Without a limit it was turned on in the menu or outside the app.
             guard lidSleepEndDate != nil else {
                 keepAliveLog.info("Prevent Lid Sleep is already on without a time limit; leaving it")
                 return
             }
-            startLidSleepLimit(minutes: minutes)
+            let menuLimit = lidSleepMenuLimit
+            startLidSleepLimit(until: max(endDate, menuLimit?.endDate ?? endDate))
+            lidSleepMenuLimit = menuLimit
             return
         }
 
@@ -301,25 +330,28 @@ final class KeepAliveManager: ObservableObject {
             guard let self, let endDate = self.lidSleepEndDate else { return }
             NotificationManager.shared.notifyLidSleepPrevented(until: endDate)
         }
-        startLidSleepLimit(minutes: minutes)
+        startLidSleepLimit(until: endDate)
     }
 
-    private func startLidSleepLimit(minutes: Int) {
+    private static func endDate(afterMinutes minutes: Int) -> Date {
+        Date().addingTimeInterval(TimeInterval(minutes * 60))
+    }
+
+    private func startLidSleepLimit(until endDate: Date) {
         clearLidSleepLimit()
-        let interval = TimeInterval(minutes * 60)
-        lidSleepEndDate = Date().addingTimeInterval(interval)
+        lidSleepEndDate = endDate
         // Keep App Nap from delaying the timers while this menu bar app has no windows.
         lidSleepActivity = ProcessInfo.processInfo.beginActivity(
             options: .userInitiatedAllowingIdleSystemSleep,
             reason: "ChargeLimiter Prevent Lid Sleep countdown"
         )
-        lidSleepTimers = [(interval, false), (30, true)].map { interval, repeats in
+        lidSleepTimers = [(endDate.timeIntervalSinceNow, false), (30, true)].map { interval, repeats in
             Timer.scheduledTimer(withTimeInterval: interval, repeats: repeats) { [weak self] _ in
                 MainActor.assumeIsolated { self?.checkLidSleepLimit() }
             }
         }
         checkLidSleepLimit()
-        keepAliveLog.info("Prevent Lid Sleep limited to \(minutes, privacy: .public) minutes")
+        keepAliveLog.info("Prevent Lid Sleep limited until \(endDate, privacy: .public)")
     }
 
     private func checkLidSleepLimit() {
@@ -339,7 +371,8 @@ final class KeepAliveManager: ObservableObject {
     private func clearLidSleepLimit() {
         lidSleepTimers.forEach { $0.invalidate() }
         lidSleepTimers = []
-        lidSleepEndDate = nil
+        if lidSleepEndDate != nil { lidSleepEndDate = nil }
+        lidSleepMenuLimit = nil
         if lidSleepRemainingLabel != nil { lidSleepRemainingLabel = nil }
         if let lidSleepActivity {
             ProcessInfo.processInfo.endActivity(lidSleepActivity)

@@ -8,7 +8,7 @@
 #   lid-awake status
 #
 # It only ever sets time limits, so ChargeLimiter turns it off by itself if a session crashes.
-# If you turned it on in ChargeLimiter's menu, it has no time limit and the hooks leave it alone.
+# If you turned it on in ChargeLimiter's menu, the hooks leave it alone.
 
 WORKING=120    # minutes: limit while Claude works, renewed as it goes
 BACKGROUND=30  # minutes: limit while Claude only waits for background tasks

@@ -81,20 +81,9 @@ struct MenuView: View {
                 .padding(.horizontal)
             }
 
-            Menu("Keep Alive For") {
-                Toggle("Indefinitely", isOn: Binding(
-                    get: { keepAlive.activeDuration == .indefinitely },
-                    set: { if $0 { keepAlive.setDuration(.indefinitely) } else { keepAlive.disable() } }
-                ))
-                Divider()
-                ForEach(KeepAliveDuration.timedPresets) { duration in
-                    Toggle(duration.title, isOn: Binding(
-                        get: { keepAlive.activeDuration == duration },
-                        set: { if $0 { keepAlive.setDuration(duration) } else { keepAlive.disable() } }
-                    ))
-                }
+            durationMenu("Keep Alive For", selected: keepAlive.activeDuration) { duration in
+                if let duration { keepAlive.setDuration(duration) } else { keepAlive.disable() }
             }
-            .padding(.horizontal)
 
             Toggle(
                 isOn: Binding(
@@ -102,17 +91,17 @@ struct MenuView: View {
                     set: { enabled in keepAlive.setPreventLidSleep(enabled) }
                 )
             ) {
-                Label {
-                    if let remaining = keepAlive.lidSleepRemainingLabel {
-                        Text("Prevent Lid Sleep (\(remaining))")
-                    } else {
-                        Text("Prevent Lid Sleep")
-                    }
-                } icon: {
-                    Image(nsImage: Self.lidSleepMenuIcon)
-                }
+                lidSleepTitle
             }
             .padding(.horizontal)
+
+            durationMenu("Prevent Lid Sleep For", selected: keepAlive.lidSleepDuration) { duration in
+                if let duration {
+                    keepAlive.setLidSleepDuration(duration)
+                } else {
+                    keepAlive.setPreventLidSleep(false)
+                }
+            }
 
             Divider()
 
@@ -246,15 +235,40 @@ struct MenuView: View {
     private static let lidSleepMenuIcon: NSImage = {
         let content = Image(systemName: "bolt.fill")
             .symbolRenderingMode(.monochrome)
-            .font(.system(size: 12, weight: .semibold))
+            .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(Color(nsColor: .systemRed))
-            .frame(width: 16, height: 16)
         let renderer = ImageRenderer(content: content)
         renderer.scale = NSScreen.main?.backingScaleFactor ?? 2
         let image = renderer.nsImage ?? NSImage(size: NSSize(width: 16, height: 16))
         image.isTemplate = false
         return image
     }()
+
+    /// The icon is part of the text because a menu always puts a label's icon before its title.
+    /// Such a title doesn't get the menu's font by itself.
+    private var lidSleepTitle: Text {
+        let title = keepAlive.lidSleepRemainingLabel.map { "Prevent Lid Sleep (\($0))" } ?? "Prevent Lid Sleep"
+        let icon = Text(Image(nsImage: Self.lidSleepMenuIcon)).baselineOffset(-2)
+        return Text("\(title) \(icon)").font(Font(NSFont.menuFont(ofSize: 0)))
+    }
+
+    /// A submenu of durations. Choosing the ticked one again turns it off: `select(nil)`.
+    private func durationMenu(
+        _ title: String, selected: KeepAliveDuration?, select: @escaping (KeepAliveDuration?) -> Void
+    ) -> some View {
+        func item(_ duration: KeepAliveDuration) -> some View {
+            Toggle(duration.title, isOn: Binding(
+                get: { selected == duration },
+                set: { select($0 ? duration : nil) }
+            ))
+        }
+        return Menu(title) {
+            item(.indefinitely)
+            Divider()
+            ForEach(KeepAliveDuration.timedPresets) { item($0) }
+        }
+        .padding(.horizontal)
+    }
 
     private func keepAliveTitle(for item: KeepAliveMode) -> String {
         if keepAlive.mode == item, let remaining = keepAlive.remainingLabel {

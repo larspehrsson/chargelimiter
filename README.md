@@ -9,10 +9,10 @@ A macOS menu bar app that stops your MacBook's battery charging at a level you c
 - **Keep Alive:** two modes, either indefinitely or for a preset duration (15 minutes to 8 hours):
   - **Prevent Sleep:** keeps the Mac, Wi-Fi, SSH and background agents running while still letting the display turn off and lock.
   - **Keep Screen On:** keeps the display on and prevents idle sleep.
-- **Prevent Lid Sleep:** an independent toggle (`pmset -a disablesleep 1` through the helper) that keeps the Mac awake even with the lid closed and can be combined with **Keep Screen On**. Shows a red lightning icon in the menu bar to warn that power is consumed continuously (including when `disablesleep` was already enabled on startup), and restores the previous `disablesleep` setting when ChargeLimiter quits.
+- **Prevent Lid Sleep:** an independent toggle (`pmset -a disablesleep 1` through the helper) that keeps the Mac awake even with the lid closed and can be combined with **Keep Screen On**. Leave it on, or choose a duration (15 minutes to 8 hours) under **Prevent Lid Sleep For**; this timer is separate from Keep Alive's. Shows a red lightning icon in the menu bar to warn that power is consumed continuously (including when `disablesleep` was already enabled on startup), and restores the previous `disablesleep` setting when ChargeLimiter quits.
 - **Menu bar status:** the icon shows whether the limit is on. Under **Menu Bar Icon**, show or hide the battery icon and the percentage, pick a horizontal or vertical battery, choose which Keep Alive icon is added while Keep Alive is enabled, and choose what right-clicking the icon does (open the menu, toggle Prevent Sleep, toggle Keep Screen On, or toggle Prevent Lid Sleep).
 - **Energy Mode:** switch between Automatic, Low Power and High Power, separately for battery and adapter power, as in **System Settings › Battery**. Only the modes your Mac supports are shown.
-- **Notifications:** optional macOS notifications (with sound) when your charge limit is reached, when Top Up reaches 100%, and when a Keep Alive timer ends. Configure them under **Notifications**.
+- **Notifications:** optional macOS notifications (with sound) when your charge limit is reached, when Top Up reaches 100%, and when a Keep Alive or Prevent Lid Sleep timer ends. Configure them under **Notifications**.
 - **Launch at Login:** start ChargeLimiter when you log in, so the limit is always applied. It's a login item, listed under System Settings › General › Login Items.
 - **Automatic updates:** checks daily for a new version and offers to install it, or check now with **About ChargeLimiter › Check for Updates…**. Installing an update asks for an administrator password, because it also updates the helper.
 
@@ -28,7 +28,7 @@ pmset -g | grep SleepDisabled                                     # check after 
 ```
 
 - Turning it on this way always has a time limit, and shows a notification. Opening the URL again restarts the time limit.
-- If you've already turned it on in the menu, `state=on` changes nothing, so it stays on without a time limit.
+- If you've already turned it on in the menu, `state=on` never makes it end sooner: without a time limit it stays on, and a duration you chose can only be extended.
 - `state=off` turns it off however it was turned on.
 - A URL with a mistake in it is ignored.
 
