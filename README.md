@@ -58,11 +58,27 @@ The macOS 27 firmware no longer has those SMC keys. Instead, ChargeLimiter sets 
 
 ## Install
 
+### Homebrew
+
+```shell
+brew install --cask larspehrsson/tap/chargelimiter
+```
+
+Homebrew may ask you to trust the tap first. It also asks for an administrator password, to install the helper. ChargeLimiter then updates itself, so `brew upgrade` skips it unless you add `--greedy`.
+
+### Installer
+
 Download `ChargeLimiter-<version>.pkg` from [Releases](../../releases) and open it. It installs the app into `/Applications` and the helper into `/Library/PrivilegedHelperTools`, then starts the helper. The installer is signed and notarized.
 
 ### Uninstall
 
-Choose **About ChargeLimiter › Uninstall ChargeLimiter…** in the menu. It switches charging back on, then removes the helper, its LaunchDaemon and the app (macOS asks for an administrator password), along with the login item and the app's settings.
+If you installed it with Homebrew, run the command below. On macOS 27 and later, turn the limit off in ChargeLimiter first, or macOS keeps it.
+
+```shell
+brew uninstall --cask chargelimiter         # add --zap to remove its settings too
+```
+
+Otherwise, choose **About ChargeLimiter › Uninstall ChargeLimiter…** in the menu. It switches charging back on, then removes the helper, its LaunchDaemon and the app (macOS asks for an administrator password), along with the login item and the app's settings.
 
 If you've already deleted the app, the helper is still installed: open `ChargeLimiter-<version>-Uninstall.pkg` from the [latest release](https://github.com/larspehrsson/chargelimiter/releases/tag/latest) to remove it.
 
